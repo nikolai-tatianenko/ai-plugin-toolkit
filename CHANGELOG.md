@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes. Versions follow the project milestones. Nothing has been published to a package registry.
+
+## 0.4.0 (unreleased)
+
+Release candidate covering milestones v0.1 to v0.4. The release gate still needs a license decision, the real-upstream adapter runs, and explicitly authorized publication. Run `pnpm release:check`.
+
+### v0.4
+- Two-way task reconciliation: `loom tasks pull`, `tasks conflicts`, `tasks resolve --keep local|remote`. Remote edits are preserved for a decision, and status is owned by the task system. A sync lock prevents concurrent runs.
+- Database recovery: automatic backup before schema migrations; `loom db status|backup|restore`.
+- Read-only web inspector `loom inspect`: provenance, revisions, contradictions, routing cost, acceptance evidence, task previews; tested with Playwright and axe.
+
+### v0.3
+- Caches keyed by memory and permission revisions; embedding cache; hybrid search; local hashing embedder; Ollama provider for local chat and embeddings.
+- Opt-in controlled-English normalization experiment with protected regions and meaning checks; no compliance claim.
+- MCP server over stdio, `loom mcp`: read tools on a read-only connection, write tools behind `mcp.allowWrites`.
+- Topic packs `open-source-release`, `web-release`, `ai-feature`; custom pack files; evidence importers `junit-xml/1`, `loom-build/1`, `loom-review/1`. Pack updates no longer silently carry waivers to changed criteria.
+
+### v0.2
+- Corrections (`loom correct`), conflict review (`loom review`), scoped forgetting (`loom forget`), export/import, retention policy.
+- Task Master adapter, manual (non-AI) commands only.
+
+### v0.1
+- Vertical slice: ingest, quote-cited extraction, scoped retrieval and context, versioned artifacts, mobile-release pack, evidence-based acceptance, task change sets, Beads adapter, CLI, evaluation harness.
