@@ -371,3 +371,9 @@ flowchart TB
 | Forgetting removes derived data and scrubs the database file | `packages/memory/test/lifecycle.test.ts`, CLI workflow 5 |
 | MCP read tools cannot write | `packages/interface-mcp/test/mcp.test.ts` |
 | Inspector: traces, keyboard, axe accessibility, phone width | `packages/inspector/test/inspector.test.ts` (Playwright) |
+
+---
+
+## License
+
+Copyright 2026 Nikolai Tatianenko. Licensed under the [MIT License](LICENSE).
