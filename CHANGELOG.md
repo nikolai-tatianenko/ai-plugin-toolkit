@@ -4,6 +4,8 @@ All notable changes. Versions follow the project milestones. Nothing has been pu
 
 ## Unreleased
 
+- Preserve Unicode in shared-memory uploads when UTF-8 characters span request chunks; enforce the upload limit in bytes.
+- Explain the intended audience, end-to-end workflow and workspace extensions in the README.
 - License the project under MIT (`LICENSE`); the bundle declares it.
 - Add reusable checklist templates and evidence-backed instances with snapshot isolation and optimistic concurrency.
 - Add configurable GitHub PR / GitLab MR preview and create/update adapters.
