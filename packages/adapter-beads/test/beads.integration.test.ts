@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import { createBeadsAdapter, nodeExec, parseVersion, SUPPORTED_BEADS, type Exec } from "../src/index.js";
 import { syncScenarios } from "../../task-sync/test/scenarios.js";
 
@@ -14,7 +14,9 @@ function locateBd(): { bin: string; version: string } | { skip: string } {
   const bin = process.env.LOOM_BD_BIN ?? "bd";
   let out: string;
   try {
-    out = execFileSync(bin, ["version"], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] });
+    out = execFileSync(bin, ["version"], {
+      env: { ...process.env, BD_DISABLE_METRICS: "1" }, encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"],
+    });
   } catch {
     return { skip: `"${bin}" is not runnable (set LOOM_BD_BIN or install Beads ${SUPPORTED_BEADS.label})` };
   }
@@ -32,6 +34,8 @@ if ("skip" in found) {
     it.skip(`SKIPPED — real Beads integration not run: ${found.skip}`, () => {});
   });
 } else {
+  // Real Dolt initialization and repeated CLI calls take longer than the unit-test budget.
+  vi.setConfig({ hookTimeout: 60_000, testTimeout: 180_000 });
   describe(`Beads adapter against real bd ${found.version}`, () => {
     syncScenarios(async (workDir) => {
       let writes = 0;
@@ -48,7 +52,7 @@ if ("skip" in found) {
         editRemote: async (id, title) => {
           const result = await nodeExec(found.bin, ["update", id, `--title=${title}`, "--json"], {
             cwd: workDir,
-            env: { ...process.env, BEADS_DIR: beadsDir, BD_NON_INTERACTIVE: "1" },
+            env: { ...process.env, BEADS_DIR: beadsDir, BD_NON_INTERACTIVE: "1", BD_DISABLE_METRICS: "1" },
             timeoutMs: 60_000,
           });
           if (result.exitCode !== 0) throw new Error(result.stderr);
