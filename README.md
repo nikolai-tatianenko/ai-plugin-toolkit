@@ -55,7 +55,7 @@ It answers: *what do we know, what was decided, what changed, what is still unan
 - **Teams managing delivery requirements:** reuse versioned checklist templates, create independent release instances, and keep technical verification separate from human acceptance and waivers.
 - **Tool builders:** use the TypeScript packages, CLI JSON output or MCP interface to add project memory, acceptance reporting and task synchronization to an existing workflow.
 
-Loom stores project data in SQLite and offers a read-only web inspector. You choose the extraction provider: Claude through its remote API, Ollama locally, or recorded fixtures for offline demos. Remote extraction sends the selected source material to the configured provider; restricted projects refuse remote providers. Task writes, review publication and shared-memory server writes require their respective configuration opt-ins.
+Loom stores project data in SQLite and offers a read-only web inspector. You choose the extraction provider: Claude through your subscription (Claude Code) or its remote API, Ollama locally, or recorded fixtures for offline demos. Remote extraction sends the selected source material to the configured provider; restricted projects refuse remote providers. Task writes, review publication and shared-memory server writes require their respective configuration opt-ins.
 
 ## A typical workflow
 
@@ -66,7 +66,7 @@ Loom stores project data in SQLite and offers a read-only web inspector. You cho
 5. **Attach evidence.** Record verification results with the relevant environment and build revision. Old passes become stale when the revision changes.
 6. **Review and synchronize.** Preview task changes before publishing them to Beads or Task Master. Optionally generate a checklist-backed GitHub PR or GitLab MR description for explicit publication.
 
-Loom validates provenance and evidence metadata; people still review whether a cited statement is correct and whether the supplied evidence is sufficient. Its readiness report reflects the recorded criteria and evidence. External adapter and model verification remains a release requirement, as listed below.
+Loom validates provenance and evidence metadata; people still review whether a cited statement is correct and whether the supplied evidence is sufficient. Its readiness report reflects the recorded criteria and evidence. External adapters and models are re-verified for every release snapshot.
 
 ---
 
@@ -249,7 +249,13 @@ Put `loom` on your PATH (optional):
 pnpm bundle && npm install -g ./dist-release/loom
 ```
 
-Use Claude for extraction (key read from the environment, never stored):
+Use Claude with your Claude subscription, through the local Claude Code CLI (no API key; run `claude` once to log in):
+
+```bash
+loom init --provider claude-code
+```
+
+Or use Claude through the API (key read from the environment, never stored):
 
 ```bash
 export ANTHROPIC_API_KEY=...
@@ -343,6 +349,7 @@ flowchart TB
     subgraph Adapters
         ROUTER["router<br/>policy, budgets, fallbacks"]
         ANTH["provider-anthropic"]
+        CCODE["provider-claude-code"]
         OLLA["provider-ollama"]
         BEADS["adapter-beads"]
         TM["adapter-taskmaster"]
@@ -356,12 +363,12 @@ flowchart TB
     EVAL --> MEM
     MEM --> ROUTER
     NORM --> ROUTER
-    ROUTER --> ANTH & OLLA
+    ROUTER --> ANTH & CCODE & OLLA
     SYNC --> BEADS & TM
     MEM & RET & ACC & ART & SYNC --> STORE
     STORE --> CORE
     ROUTER --> CORE
-    ANTH & OLLA & BEADS & TM --> CORE
+    ANTH & CCODE & OLLA & BEADS & TM --> CORE
 ```
 
 `core` imports no implementations (enforced by a test). Providers and task adapters declare capabilities, and anything undeclared fails explicitly instead of pretending to succeed.
@@ -371,7 +378,7 @@ flowchart TB
 | `packages/core` | Validated schemas, config, stable IDs, plugin contracts, typed errors, redaction |
 | `packages/storage-sqlite` | Built-in `node:sqlite`, append-only migrations, FTS5, caches, embeddings, backups |
 | `packages/router` | Policy routing for completions and embeddings; fixture provider; hashing embedder |
-| `packages/provider-anthropic` / `provider-ollama` | Claude (official SDK) / local Ollama chat and embeddings |
+| `packages/provider-anthropic` / `provider-claude-code` / `provider-ollama` | Claude (official SDK, API key) / Claude through the Claude Code CLI login (subscription) / local Ollama chat and embeddings |
 | `packages/memory` | Quote-cited extraction, corrections, review, forgetting, export/import |
 | `packages/retrieval` | Project-scoped search, bounded context, revision-keyed caches, hybrid search |
 | `packages/normalize` | Opt-in plain-English rewrite with meaning checks (no compliance claim) |
