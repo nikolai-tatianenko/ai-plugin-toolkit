@@ -1,4 +1,6 @@
-# Context Loom (working name) — AI Plugin Toolkit
+# Context Loom — AI Plugin Toolkit
+
+[![CI](https://github.com/nikolai-tatianenko/ai-plugin-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/nikolai-tatianenko/ai-plugin-toolkit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Traceable project memory, evidence-based acceptance and task sync for AI-assisted delivery.**
 
@@ -6,7 +8,7 @@ Context Loom is a local-first CLI and TypeScript toolkit for developers who work
 
 For example, you decide that an app must work offline and use SQLite. An assistant later suggests PostgreSQL. Loom keeps your decision and the assistant's proposal separate, makes their source quotes available to the next session, and tracks whether the offline requirement has passing evidence for the current revision.
 
-> **Status: 0.4.0 release candidate.** Not yet published to npm.
+> Works from source on macOS and Linux. Tested against real Beads, Task Master, Claude Code and Ollama. Not published to npm.
 
 ---
 
@@ -18,11 +20,13 @@ For example, you decide that an app must work offline and use SQLite. An assista
 - [What it does](#what-it-does)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
+- [Integrations](#integrations)
 - [Workspace extensions](#workspace-extensions)
 - [Commands at a glance](#commands-at-a-glance)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
 - [Guarantees and how they are tested](#guarantees-and-how-they-are-tested)
+- [Compatibility and limitations](#compatibility-and-limitations)
 
 ---
 
@@ -226,46 +230,69 @@ flowchart TB
 Requirements: **Node.js ≥ 22.13** and **pnpm 10** (`corepack enable`).
 
 ```bash
+git clone https://github.com/nikolai-tatianenko/ai-plugin-toolkit.git
+cd ai-plugin-toolkit
 pnpm install --frozen-lockfile
 pnpm build
-pnpm test
-```
-
-Run the offline end-to-end demo on synthetic data (no credentials, no network):
-
-```bash
-bash examples/synthetic/demo.sh /tmp/loom-demo
-```
-
-Open the read-only inspector for that demo:
-
-```bash
-node apps/cli/dist/main.js inspect --dir /tmp/loom-demo
-```
-
-Put `loom` on your PATH (optional):
-
-```bash
 pnpm bundle && npm install -g ./dist-release/loom
 ```
 
-Use Claude with your Claude subscription, through the local Claude Code CLI (no API key; run `claude` once to log in):
+Try the offline demo on synthetic data (no credentials, no network):
 
 ```bash
+bash examples/synthetic/demo.sh /tmp/loom-demo
+loom inspect --dir /tmp/loom-demo      # read-only web inspector
+```
+
+Use it in your own project with a Claude subscription. No API key is needed; run `claude` once to log in.
+
+```bash
+cd /path/to/your/project
 loom init --provider claude-code
+loom ingest notes.md                   # conversations, documents or tool logs
+loom extract                           # facts and decisions, each with an exact quote
+loom search "offline"
+loom context "offline" --max-chars 1200
 ```
 
-Or use Claude through the API (key read from the environment, never stored):
+Other providers, chosen at `init`:
 
 ```bash
-export ANTHROPIC_API_KEY=...
-loom init --provider anthropic
+loom init --provider anthropic         # API billing; reads ANTHROPIC_API_KEY, never stores it
+loom init --provider ollama --model llama3.1:8b   # local; nothing leaves the machine
 ```
 
-Fully local with Ollama (nothing leaves the machine):
+Claude Code calls run without tools, MCP servers or your user and project settings, and API-key variables are withheld from them. Subscription calls have no per-call price, so their cost is shown as unknown and `maxCostUsd` cannot limit them.
+
+---
+
+## Integrations
+
+**MCP clients** (stdio; read-only unless `mcp.allowWrites` is `true`):
 
 ```bash
-loom init --provider ollama --model llama3.1:8b --embeddings ollama
+claude mcp add loom -- loom mcp --dir /path/to/your/project
+```
+
+```json
+{ "mcpServers": { "loom": { "command": "loom", "args": ["mcp", "--dir", "/path/to/your/project"] } } }
+```
+
+**Task trackers.** Install Beads (`bd` 1.3.x) or Task Master (0.43.x), then set `"tasks": { "adapter": "beads", "allowWrites": true }` (or `"taskmaster"`) in `loom.config.json`:
+
+```bash
+loom tasks init
+loom tasks preview                     # writes nothing
+loom tasks sync
+```
+
+Task Master supports creating and linking tasks, not updating them. Loom requires its telemetry to be turned off and does so for new setups.
+
+**Agent hooks** for session context and checkpoints before compaction:
+
+```bash
+loom hooks install --client claude --dry-run
+loom hooks install --client claude     # or: --client codex
 ```
 
 ---
@@ -277,7 +304,7 @@ loom init --provider ollama --model llama3.1:8b --embeddings ollama
 - Store private user identity/goals/preferences separately from shared project memory; optionally pull/push a third server layer.
 - Install modular Claude/Codex lifecycle hooks for self-reflection, pre-compaction checkpoints and measured 70% context thresholds.
 
-Run `loom help` for commands and options. Codex needs a usage bridge for the exact threshold; native lifecycle hooks alone do not supply usage percentages. New code is tested locally; live hosts and external providers still need their own evidence.
+Run `loom help` for commands and options. Codex needs a usage bridge for the exact threshold; native lifecycle hooks alone do not supply usage percentages.
 
 ## Commands at a glance
 
@@ -412,6 +439,31 @@ flowchart TB
 | Inspector: traces, keyboard, axe accessibility, phone width | `packages/inspector/test/inspector.test.ts` (Playwright) |
 
 ---
+
+## Compatibility and limitations
+
+| Component | Tested with | Notes |
+| --- | --- | --- |
+| Node.js | 22 and 24 | 22.13 or newer |
+| OS | macOS, Linux | Windows is untested |
+| Claude Code | 2.1.308 | live extraction through a subscription |
+| Anthropic API | local stub | no live run |
+| Ollama | `llama3.1:8b` | small local models vary between runs; invalid quotes are rejected, never stored |
+| Beads | 1.3.4 | real-binary integration suite |
+| Task Master | 0.43.1 | real-binary integration suite |
+| GitHub and GitLab reviews, native agent hooks | local stubs and simulated host input | not run against live hosts |
+
+- MCP and the inspector are local and single-user.
+- Built-in checklists are advisory, not legal or store-policy advice. Normalization is an experiment and claims no standards compliance.
+- `loom forget` cannot reach backups, earlier exports, git history, published tasks or text already sent to a model provider.
+
+---
+
+## Project
+
+[Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+*Context Loom is a working name. All examples use synthetic data.*
 
 ## License
 

@@ -8,6 +8,7 @@ All notable changes. Versions follow the project milestones. Nothing has been pu
 - Verify the Beads (`bd` 1.3.4) and Task Master (0.43.1) adapters against the real tools, and live Claude extraction through a Claude subscription.
 - Fix local extraction: require `topic` and `choice` for proposals and decisions in the response schema, and size the Ollama context from the request. Sources extracted earlier are not re-extracted; use `loom extract --force`.
 - Show numeric token usage in JSON output instead of redacting it.
+- Make the README self-contained.
 - Cache the Anthropic system prompt across calls (prompt caching, on by default) and price cache reads and writes instead of reporting the cost as unknown.
 - Preserve Unicode in shared-memory uploads when UTF-8 characters span request chunks; enforce the upload limit in bytes.
 - Explain the intended audience, end-to-end workflow and workspace extensions in the README.
