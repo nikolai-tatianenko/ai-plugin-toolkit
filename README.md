@@ -240,8 +240,9 @@ pnpm bundle && npm install -g ./dist-release/loom
 Try the offline demo on synthetic data (no credentials, no network):
 
 ```bash
-bash examples/synthetic/demo.sh /tmp/loom-demo
-loom inspect --dir /tmp/loom-demo      # read-only web inspector
+demo=$(mktemp -d)                      # the demo needs a fresh directory
+bash examples/synthetic/demo.sh "$demo"
+loom inspect --dir "$demo"             # read-only web inspector
 ```
 
 Use it in your own project with a Claude subscription. No API key is needed; run `claude` once to log in.

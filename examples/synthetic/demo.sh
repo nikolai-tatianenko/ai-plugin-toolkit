@@ -36,7 +36,10 @@ step report
 step generate
 step generate                                  # unchanged inputs: no new revisions
 step questions --mode challenge
-if command -v "${LOOM_BD_BIN:-bd}" >/dev/null 2>&1; then
+# loom runs `bd` from PATH, so check that same binary.
+bd_version="$(BD_DISABLE_METRICS=1 bd version 2>/dev/null || true)"
+if [[ "$bd_version" =~ version\ 1\.3\. ]]; then
+  step tasks init
   step tasks preview
 else
   printf '\n(skipped: tasks preview needs Beads bd 1.3.x)\n'
