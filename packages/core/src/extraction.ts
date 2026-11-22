@@ -46,10 +46,36 @@ export const ExtractionOutputSchema = z.strictObject({
   items: z.array(z.unknown()).max(200),
 });
 
+const DECISION_TYPES: readonly CandidateType[] = ["proposal", "decision"];
+
+const itemSchema = (types: readonly CandidateType[], required: readonly string[]) => ({
+  type: "object",
+  additionalProperties: false,
+  required: ["type", "statement", ...required, "evidence"],
+  properties: {
+    type: { type: "string", enum: types },
+    statement: { type: "string" },
+    topic: { type: "string" },
+    choice: { type: "string" },
+    alternatives: { type: "array", items: { type: "string" } },
+    rationale: { type: "string" },
+    evidence: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["sourceId", "quote"],
+        properties: { sourceId: { type: "string" }, quote: { type: "string" } },
+      },
+    },
+  },
+});
+
 /**
  * Hand-written JSON Schema for provider-side structured output. Kept minimal (no
  * length limits) because providers support only a subset of JSON Schema; the zod
- * schemas above remain the authoritative validation.
+ * schemas above remain the authoritative validation. Proposals and decisions are a
+ * separate branch because grammar-constrained local models omit any optional field.
  */
 export const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -59,26 +85,10 @@ export const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
     items: {
       type: "array",
       items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["type", "statement", "evidence"],
-        properties: {
-          type: { type: "string", enum: CandidateTypeSchema.options },
-          statement: { type: "string" },
-          topic: { type: "string" },
-          choice: { type: "string" },
-          alternatives: { type: "array", items: { type: "string" } },
-          rationale: { type: "string" },
-          evidence: {
-            type: "array",
-            items: {
-              type: "object",
-              additionalProperties: false,
-              required: ["sourceId", "quote"],
-              properties: { sourceId: { type: "string" }, quote: { type: "string" } },
-            },
-          },
-        },
+        anyOf: [
+          itemSchema(DECISION_TYPES, ["topic", "choice"]),
+          itemSchema(CandidateTypeSchema.options.filter((type) => !DECISION_TYPES.includes(type)), []),
+        ],
       },
     },
   },

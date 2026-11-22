@@ -38,6 +38,16 @@ describe("Ollama provider (local HTTP stub)", () => {
     expect(seen.at(-1)).toMatchObject({ path: "/api/chat", body: { model: "llama3.1", stream: false, format: { type: "object" }, options: { num_predict: 50 }, messages: [{ role: "system" }, { role: "user" }] } });
   });
 
+  it("sizes the context from the request instead of inheriting the server default", async () => {
+    handler = () => ({ status: 200, body: { message: { content: "ok" }, done_reason: "stop" } });
+    const p = createOllamaProvider({ baseUrl, model: "llama3.1" });
+    await p.complete!({ model: "", messages: [{ role: "user", content: "short" }] }, { signal: signal() });
+    expect(seen.at(-1)!.body.options.num_ctx).toBe(16384);
+    await p.complete!({ model: "", messages: [{ role: "user", content: "x".repeat(60_000) }] }, { signal: signal() });
+    expect(seen.at(-1)!.body.options.num_ctx).toBe(65536);
+    await expect(p.complete!({ model: "", messages: [{ role: "user", content: "x".repeat(300_000) }] }, { signal: signal() })).rejects.toMatchObject({ category: "bad-request" });
+  });
+
   it("embeds a batch", async () => {
     handler = () => ({ status: 200, body: { embeddings: [[0.1, 0.2], [0.3, 0.4]], prompt_eval_count: 4 } });
     const p = createOllamaProvider({ baseUrl, embeddingModel: "nomic-embed-text" });

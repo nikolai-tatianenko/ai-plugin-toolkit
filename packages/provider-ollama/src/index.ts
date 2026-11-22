@@ -26,6 +26,25 @@ export interface OllamaProviderOptions {
   fetch?: typeof fetch;
 }
 
+const MIN_CONTEXT_TOKENS = 16_384;
+const MAX_CONTEXT_TOKENS = 131_072;
+const DEFAULT_OUTPUT_TOKENS = 4096;
+
+/**
+ * The server default can be the model's maximum (17 GB of memory for a 2 GB model) or small
+ * enough to truncate evidence silently, so size the context at two bytes per token.
+ */
+function contextTokens(request: CompletionRequest): number {
+  const text = [request.system ?? "", ...request.messages.map((m) => m.content)].join("\n");
+  const needed = Math.ceil(Buffer.byteLength(text) / 2) + (request.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS);
+  if (needed > MAX_CONTEXT_TOKENS) {
+    throw new ProviderError("bad-request", `Request is too large for local inference (about ${needed} tokens, limit ${MAX_CONTEXT_TOKENS}); split the source.`);
+  }
+  let size = MIN_CONTEXT_TOKENS;
+  while (size < needed) size *= 2;
+  return size;
+}
+
 /** Loopback hosts only: anything else is reported as remote so restricted projects refuse it. */
 export function isLoopback(url: string): boolean {
   const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
@@ -83,7 +102,10 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): Provi
               messages,
               stream: false,
               ...(request.responseFormat === "json" ? { format: request.jsonSchema ?? "json" } : {}),
-              ...(request.maxOutputTokens === undefined ? {} : { options: { num_predict: request.maxOutputTokens } }),
+              options: {
+                num_ctx: contextTokens(request),
+                ...(request.maxOutputTokens === undefined ? {} : { num_predict: request.maxOutputTokens }),
+              },
             };
             const data = (await call(fetchImpl, `${baseUrl}/api/chat`, body, signal)) as ChatResponse;
             if (typeof data.message?.content !== "string") throw new ProviderError("invalid-output", "Ollama response has no message content");
