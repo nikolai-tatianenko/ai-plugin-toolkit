@@ -7,6 +7,11 @@ describe("redaction", () => {
     expect(out).toEqual({ apiKey: REDACTED, nested: { password: REDACTED, apiKeyEnv: "ANTHROPIC_API_KEY" } });
   });
 
+  it("shows numeric token counts but not token values", () => {
+    const usage = { inputTokens: 12, outputTokens: 3, maxOutputTokens: 3000 };
+    expect(redactSecrets({ usage, tokens: "private", accessToken: 123456, authTokens: 42 })).toEqual({ usage, tokens: REDACTED, accessToken: REDACTED, authTokens: REDACTED });
+  });
+
   it("redacts key-shaped values in free text", () => {
     const text = redactString("failed with sk-ant-api03-abcdefghijklmnopqrstuvwx and ghp_abcdefghijklmnopqrstuvwxyz0123"); // secret-scan: synthetic
     expect(text).not.toMatch(/sk-ant|ghp_/);

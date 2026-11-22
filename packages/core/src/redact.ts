@@ -7,6 +7,8 @@ export const REDACTED = "[REDACTED]";
 const SECRET_KEY = /(api[-_]?key|secret|token|password|passwd|authorization|credential|private[-_]?key)/i;
 /** Key names that merely *reference* a secret (e.g. an env var name) are safe to show. */
 const SECRET_REFERENCE_KEY = /(env|envvar|variable)$/i;
+/** Numeric usage counters such as `inputTokens` are counts, not credentials. */
+const TOKEN_COUNT_KEY = /^(input|output|maxOutput|cacheReadInput|cacheWriteInput|used|context)Tokens$/;
 const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{16,}/g, // OpenAI/Anthropic-style keys
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
@@ -31,7 +33,8 @@ function redactValue(value: unknown, ancestors: WeakSet<object>): unknown {
     if (Array.isArray(value)) return value.map((item) => redactValue(item, ancestors));
     const out: Record<string, unknown> = {};
     for (const [key, inner] of Object.entries(value)) {
-      out[key] = SECRET_KEY.test(key) && !SECRET_REFERENCE_KEY.test(key) && inner != null ? REDACTED : redactValue(inner, ancestors);
+      const safeKey = SECRET_REFERENCE_KEY.test(key) || (typeof inner === "number" && TOKEN_COUNT_KEY.test(key));
+      out[key] = SECRET_KEY.test(key) && !safeKey && inner != null ? REDACTED : redactValue(inner, ancestors);
     }
     return out;
   } finally {
