@@ -15,7 +15,7 @@ export interface InitOptions {
   projectId?: string | undefined;
   name?: string | undefined;
   dryRun: boolean;
-  /** Extraction provider to configure: "anthropic" (Claude, remote) or "fixture" (recorded responses, local). */
+  /** Extraction provider to configure: "anthropic" or "claude-code" (Claude, remote), "ollama" or "fixture" (local). */
   provider?: string | undefined;
   fixture?: string | undefined;
   model?: string | undefined;
@@ -60,6 +60,13 @@ function providerSection(provider: string | undefined, fixture: string | undefin
       routing: { extraction: { providers: ["claude"], timeoutMs: 120_000, maxAttempts: 2, maxOutputTokens: 16_000 } },
     });
   }
+  if (provider === "claude-code") {
+    // Uses the local `claude` CLI login (e.g. a Claude subscription); no API key.
+    return merge({
+      providers: { claude: { adapter: "claude-code", location: "remote", ...(model === undefined ? {} : { model }) } },
+      routing: { extraction: { providers: ["claude"], timeoutMs: 300_000, maxAttempts: 2, maxOutputTokens: 16_000 } },
+    });
+  }
   if (provider === "fixture") {
     if (fixture === undefined) throw new UsageError("--provider fixture needs --fixture <path to recorded responses>.");
     return merge({
@@ -67,7 +74,7 @@ function providerSection(provider: string | undefined, fixture: string | undefin
       routing: { extraction: { providers: ["recorded"], maxAttempts: 1 } },
     });
   }
-  throw new UsageError(`Unknown --provider "${provider}". Choose anthropic, ollama or fixture.`);
+  throw new UsageError(`Unknown --provider "${provider}". Choose claude-code, anthropic, ollama or fixture.`);
 }
 
 /** Keeps raw evidence (conversations, tool logs) out of version control by default. */

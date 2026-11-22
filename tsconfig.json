@@ -17,6 +17,9 @@
       "path": "packages/provider-ollama"
     },
     {
+      "path": "packages/provider-claude-code"
+    },
+    {
       "path": "packages/memory"
     },
     {

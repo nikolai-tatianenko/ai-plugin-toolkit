@@ -1,0 +1,23 @@
+{
+  "name": "@ai-plugin-toolkit/provider-claude-code",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "description": "Claude provider over the local Claude Code CLI (uses the CLI's own login, e.g. a Claude subscription) for Context Loom (working name).",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@ai-plugin-toolkit/core": "workspace:*"
+  }
+}

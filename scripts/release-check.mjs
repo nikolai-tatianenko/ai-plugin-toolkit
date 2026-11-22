@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { audit } from "./license-audit.mjs";
 import { scan } from "./secret-scan.mjs";
-import { SUITES, sourceDigest, validateEvidence } from "./release-evidence.mjs";
+import { REQUIREMENTS, sourceDigest, validateRequirement } from "./release-evidence.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const allowArg = process.argv.find((a) => a.startsWith("--allow-pending"));
@@ -97,12 +97,9 @@ check("bundled CLI works from a clean directory", () => {
 });
 const evidenceDir = path.resolve(root, process.env.LOOM_RELEASE_EVIDENCE_DIR ?? ".release-evidence");
 const digest = sourceDigest(root);
-for (const suite of Object.keys(SUITES)) {
-  check(`verified ${suite} evidence`, () => {
-    const file = path.join(evidenceDir, `${suite}.json`);
-    if (!existsSync(file)) throw new Error(`no ${suite} execution evidence; run pnpm verify:release -- ${suite}`);
-    return validateEvidence(JSON.parse(readFileSync(file, "utf8")), suite, digest);
-  }, { pendingKey: ["beads", "taskmaster"].includes(suite) ? "upstream" : suite === "macos" ? "macos" : "live" });
+for (const [name, candidates] of Object.entries(REQUIREMENTS)) {
+  check(`verified ${candidates.join(" or ")} evidence`, () => validateRequirement(candidates, evidenceDir, digest),
+    { pendingKey: ["beads", "taskmaster"].includes(name) ? "upstream" : name === "macos" ? "macos" : "live" });
 }
 
 const icon = { pass: "✓", pending: "…", fail: "✗" };
@@ -110,7 +107,7 @@ console.log("Release checks");
 for (const r of results) console.log(`  ${icon[r.status]} ${r.name}${r.detail ? ` — ${r.detail}` : ""}`);
 console.log("\nManual, explicitly authorised final steps (never run by this script):");
 console.log("  - confirm the package/product name (npm view <name>) and trademark check");
-console.log("  - change repository visibility; publish the package (npm publish from dist-release/loom)");
+console.log("  - publish the package (npm publish from dist-release/loom)");
 const failed = results.filter((r) => r.status === "fail");
 const pending = results.filter((r) => r.status === "pending");
 console.log(`\n${failed.length === 0 ? (pending.length === 0 ? "READY" : `PENDING: ${pending.length} release requirement(s) outstanding`) : `NOT READY: ${failed.length} failing`}`);

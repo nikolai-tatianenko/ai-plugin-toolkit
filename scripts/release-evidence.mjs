@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -29,6 +29,7 @@ export const SUITES = {
     groups: ["Task Master adapter against real task-master"],
   },
   anthropic: { files: ["apps/cli/test/live-extraction.test.ts"], groups: ["live extraction: anthropic"] },
+  "claude-code": { files: ["apps/cli/test/live-extraction.test.ts"], groups: ["live extraction: claude-code"] },
   ollama: { files: ["apps/cli/test/live-extraction.test.ts"], groups: ["live extraction: ollama"] },
   macos: { groups: ["frozen-install", "build", "bundle", "packed-install", "offline-demo", "idempotency", "workspace-checklists", "workspace-memory-hooks"] },
 };
@@ -72,6 +73,26 @@ function assertPassing(tests, suite) {
   }
 }
 
+// Live Claude extraction counts once, through an API key or the Claude Code login.
+export const REQUIREMENTS = {
+  beads: ["beads"], taskmaster: ["taskmaster"], anthropic: ["anthropic", "claude-code"], ollama: ["ollama"], macos: ["macos"],
+};
+
+/** Accepts the first valid receipt among a requirement's suites. */
+export function validateRequirement(candidates, dir, digest) {
+  const errors = [];
+  for (const suite of candidates) {
+    const file = path.join(dir, `${suite}.json`);
+    if (!existsSync(file)) continue;
+    try {
+      return `${suite}: ${validateEvidence(JSON.parse(readFileSync(file, "utf8")), suite, digest)}`;
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }
+  throw new Error(errors.length > 0 ? errors.join("; ") : `no ${candidates.join(" or ")} execution evidence; run pnpm verify:release -- ${candidates.join(" (or) ")}`);
+}
+
 export function validateEvidence(receipt, suite, digest) {
   if (!SUITES[suite]) throw new Error(`Unknown verification suite: ${suite}`);
   if (receipt.schemaVersion !== 1 || receipt.suite !== suite || receipt.sourceDigest !== digest) {
@@ -84,7 +105,7 @@ export function validateEvidence(receipt, suite, digest) {
   assertPassing(receipt.tests, suite);
   if (suite === "macos" && receipt.platform !== "darwin") throw new Error("macos: evidence must come from macOS");
   if (["beads", "taskmaster"].includes(suite) && !receipt.details?.version) throw new Error(`${suite}: upstream version missing`);
-  if (["anthropic", "ollama"].includes(suite) &&
+  if (["anthropic", "claude-code", "ollama"].includes(suite) &&
       (receipt.details?.provider !== suite || typeof receipt.details?.model !== "string" || !receipt.details.model ||
        !Number.isInteger(receipt.details?.created) || receipt.details.created < 3 || receipt.details?.rejected !== 0)) {
     throw new Error(`${suite}: real extraction result metadata missing`);

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { SUITES, selectedTests, sourceDigest, validateEvidence } from "../../../scripts/release-evidence.mjs";
+import { REQUIREMENTS, SUITES, selectedTests, sourceDigest, validateEvidence, validateRequirement } from "../../../scripts/release-evidence.mjs";
 
 const work: string[] = [];
 afterEach(() => { for (const dir of work.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -52,6 +52,19 @@ describe("release execution evidence", () => {
     const tests = SUITES.macos.groups.map((name) => ({ name, status: "passed" }));
     expect(() => validateEvidence(receipt("macos", { tests }), "macos", "snapshot")).toThrow(/macOS/);
     expect(validateEvidence(receipt("macos", { tests, platform: "darwin" }), "macos", "snapshot")).toContain("darwin");
+  });
+  it("accepts either live Claude receipt, but never a stale or missing one", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "loom-either-")); work.push(dir);
+    const live = (suite: string, digest: string) => writeFileSync(path.join(dir, `${suite}.json`), JSON.stringify(receipt(suite, {
+      sourceDigest: digest, tests: [{ name: `live extraction: ${suite}`, status: "passed" }],
+      details: { provider: suite, model: "live-model", created: 3, rejected: 0 },
+    })));
+    const check = () => validateRequirement(REQUIREMENTS.anthropic, dir, "snapshot");
+    expect(check).toThrow(/no anthropic or claude-code/);
+    live("anthropic", "old");
+    expect(check).toThrow(/stale/);
+    live("claude-code", "snapshot");
+    expect(check()).toMatch(/^claude-code:/);
   });
   it("binds evidence to source content, including new files, while ignoring receipts", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "loom-snapshot-")); work.push(dir);

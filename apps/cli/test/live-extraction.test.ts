@@ -6,8 +6,9 @@ import { run } from "../src/run.js";
 
 // Opt-in, synthetic evidence only. This exercises the real provider through the CLI,
 // including extraction validation, persistence, provenance, retrieval and generation.
-for (const provider of ["anthropic", "ollama"] as const) {
-  const model = process.env[provider === "anthropic" ? "LOOM_ANTHROPIC_MODEL" : "LOOM_OLLAMA_MODEL"];
+const MODEL_ENV = { anthropic: "LOOM_ANTHROPIC_MODEL", "claude-code": "LOOM_CLAUDE_CODE_MODEL", ollama: "LOOM_OLLAMA_MODEL" } as const;
+for (const provider of ["anthropic", "claude-code", "ollama"] as const) {
+  const model = process.env[MODEL_ENV[provider]];
   const enabled = process.env.LOOM_LIVE_TESTS === "1" && Boolean(model) &&
     (provider !== "anthropic" || Boolean(process.env.ANTHROPIC_API_KEY));
   describe.skipIf(!enabled)(`live extraction: ${provider}`, () => {

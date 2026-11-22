@@ -5,6 +5,7 @@ import { createTaskMasterAdapter } from "@ai-plugin-toolkit/adapter-taskmaster";
 import type { TaskAdapter } from "@ai-plugin-toolkit/core";
 import { LoomError, resolveProjectPath, type ProviderConfig } from "@ai-plugin-toolkit/core";
 import { createAnthropicProvider } from "@ai-plugin-toolkit/provider-anthropic";
+import { createClaudeCodeProvider } from "@ai-plugin-toolkit/provider-claude-code";
 import { createOllamaProvider } from "@ai-plugin-toolkit/provider-ollama";
 import { Router, fixtureProviderFactory, hashingEmbedderFactory, type ProviderFactory } from "@ai-plugin-toolkit/router";
 import { permissionsRevision } from "@ai-plugin-toolkit/retrieval";
@@ -48,8 +49,12 @@ const ollamaFactory: ProviderFactory = ({ config }) =>
     ...(config.embeddingModel === undefined ? {} : { embeddingModel: config.embeddingModel }),
   });
 
+const claudeCodeFactory: ProviderFactory = ({ config }) =>
+  createClaudeCodeProvider({ ...(config.model === undefined ? {} : { model: config.model }) });
+
 export const PROVIDER_FACTORIES: Readonly<Record<string, ProviderFactory>> = {
   anthropic: anthropicFactory,
+  "claude-code": claudeCodeFactory,
   fixture: fixtureProviderFactory,
   ollama: ollamaFactory,
   hashing: hashingEmbedderFactory,

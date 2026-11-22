@@ -144,7 +144,7 @@ Global options
   -h, --help     Show help;  -v, --version  Print the version
 
 Command options
-  init:      --project-id <id> --name <name> --dry-run --provider anthropic|ollama|fixture --fixture <path>
+  init:      --project-id <id> --name <name> --dry-run --provider claude-code|anthropic|ollama|fixture --fixture <path>
              --model <name> --embeddings hashing|ollama
              --tasks beads|taskmaster --allow-task-writes
   ingest:    --type <conversation|document|tool-output> --title <title> --dry-run
@@ -249,7 +249,7 @@ const COMMANDS: Command[] = [
     words: ["init"],
     args: 0,
     options: ["project-id", "name", "dry-run", "provider", "fixture", "tasks", "allow-task-writes", "model", "embeddings"],
-    usage: "loom init [--project-id <id>] [--name <name>] [--provider anthropic|fixture] [--tasks beads]",
+    usage: "loom init [--project-id <id>] [--name <name>] [--provider anthropic|claude-code|ollama|fixture] [--tasks beads|taskmaster]",
     run: (inv) =>
       ok(
         initCommand({

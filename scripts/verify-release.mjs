@@ -34,8 +34,9 @@ try {
     ({ tests, details } = verifyCleanInstall({ root, temp, run }));
   } else {
     const env = { ...process.env, CI: "1", LOOM_LIVE_TESTS: "0" };
-    if (suite === "anthropic" || suite === "ollama") {
-      if (!process.env[suite === "anthropic" ? "LOOM_ANTHROPIC_MODEL" : "LOOM_OLLAMA_MODEL"]) throw new Error(`${suite}: explicit model environment variable is required`);
+    if (suite === "anthropic" || suite === "claude-code" || suite === "ollama") {
+      const modelEnv = { anthropic: "LOOM_ANTHROPIC_MODEL", "claude-code": "LOOM_CLAUDE_CODE_MODEL", ollama: "LOOM_OLLAMA_MODEL" }[suite];
+      if (!process.env[modelEnv]) throw new Error(`${suite}: explicit model environment variable is required`);
       if (suite === "anthropic" && !process.env.ANTHROPIC_API_KEY) throw new Error("anthropic: ANTHROPIC_API_KEY is required");
       if (suite === "ollama") {
         const url = new URL(process.env.LOOM_OLLAMA_URL ?? "http://127.0.0.1:11434");
