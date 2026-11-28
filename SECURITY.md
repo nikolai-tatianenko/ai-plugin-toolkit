@@ -8,7 +8,7 @@ Expect an acknowledgement within 7 days. Fixes are released as patch versions an
 
 ## Supported versions
 
-Only the latest released minor version receives security fixes. Nothing has been published yet; until a first release, report against the `main` branch.
+Only the latest tagged release and the `main` branch receive security fixes. Releases are installed from source; nothing is published to a package registry.
 
 ## Security model (summary)
 

@@ -10,6 +10,12 @@ For example, you decide that an app must work offline and use SQLite. An assista
 
 > Works from source on macOS and Linux. Tested against real Beads, Task Master, Claude Code and Ollama. Not published to npm.
 
+![Terminal recording: ingest a conversation, extract cited decisions, attach evidence and get an honest readiness report](examples/synthetic/demo.svg)
+
+*Offline demo on synthetic data: the assistant's PostgreSQL suggestion stays a proposal, the user's SQLite decision is confirmed with its quote, emulator evidence does not pass a physical-device criterion, and a waiver is not a pass. Regenerate with `pnpm demo:svg`.*
+
+Why it is built this way, with the options and trade-offs behind each decision: [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ---
 
 ## Contents
@@ -399,6 +405,8 @@ flowchart TB
     ANTH & CCODE & OLLA & BEADS & TM --> CORE
 ```
 
+The reasoning behind this structure is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 `core` imports no implementations (enforced by a test). Providers and task adapters declare capabilities, and anything undeclared fails explicitly instead of pretending to succeed.
 
 | Package | Responsibility |
@@ -462,7 +470,7 @@ flowchart TB
 
 ## Project
 
-[Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Architecture and decisions](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 *Context Loom is a working name. All examples use synthetic data.*
 

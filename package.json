@@ -14,6 +14,7 @@
     "check": "pnpm build && pnpm test",
     "eval": "node apps/eval/dist/main.js",
     "bundle": "node scripts/bundle-cli.mjs",
+    "demo:svg": "pnpm build && node scripts/render-demo-svg.mjs",
     "release:check": "node scripts/release-check.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "licenses:audit": "node scripts/license-audit.mjs",

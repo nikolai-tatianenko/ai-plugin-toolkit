@@ -2,8 +2,11 @@
 
 All notable changes. Versions follow the project milestones. Nothing has been published to a package registry.
 
-## Unreleased
+## 0.4.0 (2026-11-27)
 
+First tagged release, covering milestones v0.1 to v0.4. Installed from source; not published to a package registry.
+
+- Add `ARCHITECTURE.md` with the key design decisions and their trade-offs, an animated demo in the README, and issue and pull request templates.
 - Add the `claude-code` provider: Claude extraction through the local Claude Code CLI login, so a Claude subscription works without an API key (`loom init --provider claude-code`). The release gate accepts a `claude-code` or an `anthropic` receipt for live Claude extraction.
 - Verify the Beads (`bd` 1.3.4) and Task Master (0.43.1) adapters against the real tools, and live Claude extraction through a Claude subscription.
 - Fix local extraction: require `topic` and `choice` for proposals and decisions in the response schema, and size the Ollama context from the request. Sources extracted earlier are not re-extracted; use `loom extract --force`.
@@ -19,10 +22,6 @@ All notable changes. Versions follow the project milestones. Nothing has been pu
 - Add private user profiles/goals, user/shared/server memory layers, optional authenticated single-project memory server and portable project state.
 - Add modular Claude/Codex hooks, safe configuration merge/uninstall, self-reflection, pre-compaction checkpoints and a measured 70% usage policy with telemetry bridges.
 - Add schema v4 for revisioned project-scoped plugin documents and gated MCP checklist/shared-memory tools.
-
-## 0.4.0 (unreleased)
-
-Release candidate covering milestones v0.1 to v0.4. Package publication needs explicit authorization. Run `pnpm release:check`.
 
 ### Release verification follow-up
 - Require source-bound execution receipts for Beads, Task Master, real Claude/Ollama extraction, and clean macOS installation. Missing or skipped verification cannot produce READY.
