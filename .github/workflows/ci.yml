@@ -57,7 +57,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Verify clean install and packed CLI workflow
         run: pnpm verify:release -- macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-release-evidence-node-${{ matrix.node }}
           path: .release-evidence/macos.json
