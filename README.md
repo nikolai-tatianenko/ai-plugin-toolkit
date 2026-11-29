@@ -16,10 +16,24 @@ For example, you decide that an app must work offline and use SQLite. An assista
 
 Why it is built this way, with the options and trade-offs behind each decision: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## What this reflects
+
+This project is where I show, in public code, practices I have used while leading engineering teams.
+
+| Experience | Where to see it here |
+| --- | --- |
+| Provider-independent AI platforms | Claude API, Claude through a subscription and local Ollama behind one contract ([`core/src/plugins.ts`](packages/core/src/plugins.ts)), with a policy router for restricted data, fallbacks, timeouts and budgets ([`router`](packages/router/src/router.ts)) |
+| Agents and MCP | A read-only-by-default MCP server ([`interface-mcp`](packages/interface-mcp/src/index.ts)) and Claude/Codex lifecycle hooks ([`hooks`](packages/hooks/src)) |
+| Measuring AI output | Every extracted claim is checked against its exact source quote, an evaluation harness ([`apps/eval`](apps/eval)) and live extraction runs required for release |
+| Delivery and reliability | A release gate that needs execution evidence bound to the source ([`release-check.mjs`](scripts/release-check.mjs)), crash-safe task sync and "closed task is not evidence" acceptance |
+| Architecture and decision-making | 19 packages behind tested boundaries, and decisions written down with their options and costs ([ARCHITECTURE.md](ARCHITECTURE.md)) |
+| Security by default | Local-first storage, credentials only by environment-variable name, shell-free process execution and a locked-down local inspector ([SECURITY.md](SECURITY.md)) |
+
 ---
 
 ## Contents
 
+- [What this reflects](#what-this-reflects)
 - [Why does this exist?](#why-does-this-exist)
 - [Who is it for?](#who-is-it-for)
 - [A typical workflow](#a-typical-workflow)
