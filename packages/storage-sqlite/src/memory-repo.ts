@@ -8,6 +8,7 @@ import {
   type Fact,
   type SourceSpan,
 } from "@ai-plugin-toolkit/core";
+import type { SQLInputValue } from "node:sqlite";
 import { type Db, type Row, json, now, parseJson, str } from "./db.js";
 
 export type MemoryKind = "fact" | "decision" | "source";
@@ -48,6 +49,16 @@ export interface ReviewItem {
   resolvedBy: string | undefined;
   createdAt: string;
 }
+
+/** Filters applied in SQL before the LIMIT, so they never crowd out matching rows. */
+export interface SearchFilter {
+  kinds?: readonly MemoryKind[];
+  /** Allowed fact/decision statuses; sources always pass. */
+  statuses?: readonly string[];
+}
+
+/** Position of a record's first span: orders records with equal evidence time. */
+const POSITION = "COALESCE(json_extract(spans, '$[0].start'), 0)";
 
 export interface FtsHit {
   recordId: string;
@@ -288,11 +299,14 @@ export class MemoryRepo {
       .map(rowToDecision);
   }
 
-  /** Current confirmed decisions on a topic, newest first. */
+  /**
+   * Current confirmed decisions on a topic, newest first: by evidence time, then (for
+   * equal evidence times, e.g. one source) by position of the first span.
+   */
   confirmedOnTopic(projectId: string, topic: string): StoredDecision[] {
     return this.db
       .all(
-        "SELECT * FROM decisions WHERE project_id = ? AND status = 'confirmed' AND lower(topic) = lower(?) ORDER BY created_at DESC, id DESC",
+        `SELECT * FROM decisions WHERE project_id = ? AND status = 'confirmed' AND lower(topic) = lower(?) ORDER BY created_at DESC, ${POSITION} DESC, id DESC`,
         projectId,
         topic,
       )
@@ -353,13 +367,26 @@ export class MemoryRepo {
    * Full-text search. `match` must already be a safe FTS5 expression (see retrieval's
    * query builder); the project filter is applied in SQL, never after the fact.
    */
-  search(projectId: string, match: string, limit: number): FtsHit[] {
+  search(projectId: string, match: string, limit: number, filter: SearchFilter = {}): FtsHit[] {
+    const params: SQLInputValue[] = [match, projectId];
+    let where = "";
+    if (filter.kinds !== undefined) {
+      if (filter.kinds.length === 0) return [];
+      where += ` AND kind IN (${filter.kinds.map(() => "?").join(", ")})`;
+      params.push(...filter.kinds);
+    }
+    if (filter.statuses !== undefined) {
+      const marks = filter.statuses.map(() => "?").join(", ") || "NULL";
+      where += ` AND (kind = 'source'
+        OR (kind = 'fact' AND EXISTS (SELECT 1 FROM facts f WHERE f.project_id = memory_fts.project_id AND f.id = memory_fts.record_id AND f.status IN (${marks})))
+        OR (kind = 'decision' AND EXISTS (SELECT 1 FROM decisions d WHERE d.project_id = memory_fts.project_id AND d.id = memory_fts.record_id AND d.status IN (${marks}))))`;
+      params.push(...filter.statuses, ...filter.statuses);
+    }
     return this.db
       .all(
         `SELECT record_id, kind, text, bm25(memory_fts) AS score FROM memory_fts
-         WHERE memory_fts MATCH ? AND project_id = ? ORDER BY score LIMIT ?`,
-        match,
-        projectId,
+         WHERE memory_fts MATCH ? AND project_id = ?${where} ORDER BY score LIMIT ?`,
+        ...params,
         limit,
       )
       .map((r) => ({ recordId: String(r.record_id), kind: r.kind as MemoryKind, text: String(r.text), score: Number(r.score) }));
@@ -432,7 +459,7 @@ export class MemoryRepo {
   /** Decisions on a topic in evidence order (oldest first), any status. */
   decisionsOnTopic(projectId: string, topic: string): StoredDecision[] {
     return this.db
-      .all("SELECT * FROM decisions WHERE project_id = ? AND lower(topic) = lower(?) ORDER BY created_at, id", projectId, topic)
+      .all(`SELECT * FROM decisions WHERE project_id = ? AND lower(topic) = lower(?) ORDER BY created_at, ${POSITION}, id`, projectId, topic)
       .map(rowToDecision);
   }
 

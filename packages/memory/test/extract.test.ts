@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LoomError, ProviderError, defineProvider, parseConfig, type CompletionRequest, type ProviderAdapter } from "@ai-plugin-toolkit/core";
 import { Router, createFixtureProvider, type FixtureFile } from "@ai-plugin-toolkit/router";
 import { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
-import { describeRecord, extractAll, extractSource } from "../src/index.js";
+import { describeRecord, evidenceOrderTimestamp, extractAll, extractSource } from "../src/index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const examples = path.resolve(here, "../../../examples/synthetic");
@@ -174,6 +174,85 @@ describe("candidate validation", () => {
     expect(all.find((d) => d.choice === "SQLite")).toMatchObject({ status: "superseded" });
     expect(all.find((d) => d.choice === "IndexedDB")).toMatchObject({ status: "confirmed" });
     expect(store.memory.listDecisions("habit").map((d) => d.choice)).toEqual(["IndexedDB"]);
+  });
+});
+
+describe("regressions: speaker attribution and evidence ordering", () => {
+  it("a quote that both the user and the assistant said never yields a user-confirmed decision", async () => {
+    const text = JSON.stringify({
+      messages: [
+        { role: "user", content: "Should we use Postgres for storage?" },
+        { role: "assistant", content: "Decision: use Postgres for storage." },
+      ],
+    });
+    const [outcome] = await store.ingest("habit", [{ type: "conversation", text, mediaType: "application/json" }], { actor: "t" });
+    const sourceId = outcome!.source.id;
+    const router = routerWith(
+      scripted(() => ({ items: [{ type: "decision", statement: "Use Postgres.", topic: "storage", choice: "Postgres", evidence: [{ sourceId, quote: "use Postgres for storage" }] }] })),
+    );
+    await run(router, sourceId);
+    const [decision] = store.memory.listDecisions("habit");
+    expect(decision).toMatchObject({ status: "proposed", choice: "Postgres" });
+    expect(decision!.confirmedBy).toBeUndefined();
+  });
+
+  it("a quote repeated only by the user still resolves to the user", async () => {
+    const text = JSON.stringify({
+      messages: [
+        { role: "user", content: "use SQLite" },
+        { role: "assistant", content: "Which database?" },
+        { role: "user", content: "Final: use SQLite" },
+      ],
+    });
+    const [outcome] = await store.ingest("habit", [{ type: "conversation", text, mediaType: "application/json" }], { actor: "t" });
+    const sourceId = outcome!.source.id;
+    const router = routerWith(
+      scripted(() => ({ items: [{ type: "decision", statement: "Use SQLite.", topic: "storage", choice: "SQLite", evidence: [{ sourceId, quote: "use SQLite" }] }] })),
+    );
+    await run(router, sourceId);
+    const [decision] = store.memory.listDecisions("habit");
+    expect(decision).toMatchObject({ status: "confirmed" });
+    expect(decision!.spans[0]!.start).toBe(text.lastIndexOf("use SQLite"));
+  });
+
+  it("evidence time decides between sources, however deep the quote sits in the earlier one", async () => {
+    const big = `${"x".repeat(600_000)} We decided: use MySQL.`;
+    const a = (await store.ingest("habit", [{ type: "document", text: big, createdAt: "2025-01-01T10:00:00.000Z" }], { actor: "t" }))[0]!.source.id;
+    const b = (await store.ingest("habit", [{ type: "document", text: "We decided: use SQLite.", createdAt: "2025-01-01T10:05:00.000Z" }], { actor: "t" }))[0]!.source.id;
+    const router = routerWith(
+      scripted((req) => {
+        const sourceId = /source-id="([^"]+)"/.exec(req.messages[0]!.content)![1]!;
+        const choice = sourceId === a ? "MySQL" : "SQLite";
+        return { items: [{ type: "decision", statement: `Use ${choice}.`, topic: "db", choice, evidence: [{ sourceId, quote: `We decided: use ${choice}.` }] }] };
+      }),
+    );
+    await run(router, b);
+    await run(router, a);
+    const all = store.memory.listDecisions("habit", { includeInactive: true });
+    expect(all.find((d) => d.choice === "SQLite")).toMatchObject({ status: "confirmed" });
+    expect(all.find((d) => d.choice === "MySQL")).toMatchObject({ status: "superseded" });
+  });
+
+  it("evidence-order timestamps sort by evidence time first and position second", () => {
+    const a = evidenceOrderTimestamp("2025-01-01T10:00:00.000Z", 600_000, 600_030);
+    const b = evidenceOrderTimestamp("2025-01-01T10:05:00Z", 0, 30);
+    expect(a < b).toBe(true);
+    expect(Date.parse(a)).toBe(Date.parse("2025-01-01T10:00:00.000Z"));
+    const huge = 10 * 1024 * 1024;
+    const last = evidenceOrderTimestamp("2025-01-01T10:00:00.000Z", huge - 1, huge);
+    expect(last < evidenceOrderTimestamp("2025-01-01T10:00:00.001Z", 0, 10)).toBe(true);
+    expect(evidenceOrderTimestamp("2025-01-01T10:00:00.000Z", 10, 100) < evidenceOrderTimestamp("2025-01-01T10:00:00.000Z", 11, 100)).toBe(true);
+  });
+
+  it("within one source the later statement is newer", async () => {
+    const sourceId = await doc("Decision: use SQLite. Later we changed it. Decision: use Realm.");
+    const router = routerWith(
+      scripted(() => ({
+        items: ["Realm", "SQLite"].map((choice) => ({ type: "decision", statement: `Use ${choice}.`, topic: "storage", choice, evidence: [{ sourceId, quote: `Decision: use ${choice}.` }] })),
+      })),
+    );
+    await run(router, sourceId);
+    expect(store.memory.listDecisions("habit").map((d) => d.choice)).toEqual(["Realm"]);
   });
 });
 

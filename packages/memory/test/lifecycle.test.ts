@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { defineProvider, parseConfig } from "@ai-plugin-toolkit/core";
+import { defineProvider, parseConfig, stableId } from "@ai-plugin-toolkit/core";
 import { Router } from "@ai-plugin-toolkit/router";
 import { DATABASE_FILENAME, LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
 import {
@@ -183,6 +183,42 @@ describe("export, import and retention", () => {
       expect(other.state.get(P, "build.revision")).toBe("r9");
       await expect(importProject(other, P, data, "lead")).rejects.toMatchObject({ code: "ALREADY_EXISTS" });
       await expect(importProject(other, "other", data, "lead")).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    } finally {
+      other.close();
+    }
+  });
+
+  it("rejects an export whose records belong to, or cite sources of, another project", async () => {
+    const data = await exportProject(store, P, "Habit");
+    const now = new Date().toISOString();
+    const other = await LoomStore.open({ storageDir: path.join(dir, "copy") });
+    try {
+      other.ensureProject("alpha", "A");
+      other.ensureProject(P, "Habit");
+      const [v] = await other.ingest(P, [{ type: "document", text: "victim secret doc" }], { actor: "t" });
+      const injected = { id: stableId("fact", "evil"), statement: "Injected fact", kind: "fact", spans: [{ sourceId: v!.source.id, start: 0, end: 6 }], status: "confirmed", createdAt: now };
+      const base = { ...data, project: { id: "alpha", name: "A" }, sources: [] };
+      await expect(importProject(other, "alpha", { ...base, facts: [{ ...injected, projectId: P }] }, "t")).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      await expect(importProject(other, "alpha", { ...base, facts: [{ ...injected, projectId: "alpha" }] }, "t")).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      expect(other.memory.listFacts(P, { includeInactive: true })).toEqual([]);
+      expect(other.memory.listFacts("alpha", { includeInactive: true })).toEqual([]);
+      expect(other.countSources("alpha")).toBe(0);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("a failed import leaves the project empty, so it can be retried", async () => {
+    await remember("Decision: use SQLite.", "2026-10-01T00:00:00Z");
+    const data = await exportProject(store, P, "Habit");
+    const bad = { ...data, evidence: [{ criterionId: "crt_x", result: "bogus", revision: "r", environment: { kind: "local" }, recordedBy: "t", collectedAt: new Date().toISOString() }] };
+    const other = await LoomStore.open({ storageDir: path.join(dir, "copy") });
+    try {
+      other.ensureProject(P, "Habit");
+      await expect(importProject(other, P, JSON.parse(JSON.stringify(bad)), "lead")).rejects.toThrow();
+      expect(other.countSources(P)).toBe(0);
+      expect(other.memory.listDecisions(P, { includeInactive: true })).toEqual([]);
+      await expect(importProject(other, P, JSON.parse(JSON.stringify(data)), "lead")).resolves.toMatchObject({ sources: 1, decisions: 1 });
     } finally {
       other.close();
     }

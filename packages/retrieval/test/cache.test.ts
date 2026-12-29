@@ -72,6 +72,22 @@ describe("retrieval cache", () => {
   });
 });
 
+describe("retrieval cache regressions", () => {
+  it("is invalidated by ingesting or deleting a source", async () => {
+    store.ensureProject("alpha", "A");
+    await store.ingest("alpha", [{ type: "document", text: "kubernetes cluster notes one" }], { actor: "t" });
+    expect(cachedSearch(store, "alpha", "kubernetes", {}, "p").value).toHaveLength(1);
+    const [second] = await store.ingest("alpha", [{ type: "document", text: "kubernetes second doc" }], { actor: "t" });
+    const afterIngest = cachedSearch(store, "alpha", "kubernetes", {}, "p");
+    expect(afterIngest.cache).toBe("miss");
+    expect(afterIngest.value).toHaveLength(2);
+    await store.deleteSource("alpha", second!.source.id);
+    const afterDelete = cachedSearch(store, "alpha", "kubernetes", {}, "p");
+    expect(afterDelete.cache).toBe("miss");
+    expect(afterDelete.value).toHaveLength(1);
+  });
+});
+
 describe("embeddings", () => {
   it("embeds each record once per content hash and model", async () => {
     await fact("alpha", "Reminders work offline.");
@@ -91,5 +107,21 @@ describe("embeddings", () => {
     expect(hits[0]!.text).toBe("Reminders must work without network access.");
     expect(hits[0]!.semantic).toBeGreaterThan(0);
     expect(hits.every((h) => !h.text.includes("beta"))).toBe(true);
+  });
+
+  it("hybrid search honours kinds on the semantic side too", async () => {
+    await fact("alpha", "Reminders must work without network access.");
+    const [o] = await store.ingest("alpha", [{ type: "document", text: "Decision: reminders sync over network." }], { actor: "t" });
+    const run = store.memory.startRun({ projectId: "alpha", sourceId: o!.source.id, promptVersion: "t" });
+    store.memory.insertDecision(
+      { id: `dec_${"0".repeat(25)}1`, projectId: "alpha", topic: "sync", choice: "network", statement: "Reminders sync over network.", alternatives: [], status: "proposed", spans: [{ sourceId: o!.source.id, start: 0, end: 8 }], createdAt: new Date().toISOString() },
+      run,
+    );
+    const decisions = await hybridSearch(store, "alpha", "reminders network", embedder, { kinds: ["decision"] });
+    expect(decisions.length).toBeGreaterThan(0);
+    expect(decisions.every((h) => h.kind === "decision")).toBe(true);
+    const facts = await hybridSearch(store, "alpha", "reminders network", embedder, { kinds: ["fact"] });
+    expect(facts.length).toBeGreaterThan(0);
+    expect(facts.every((h) => h.kind === "fact")).toBe(true);
   });
 });

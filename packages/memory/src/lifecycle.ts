@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   DecisionSchema,
+  contentHash,
   FactSchema,
   LoomError,
   SourceSchema,
@@ -345,19 +346,47 @@ export async function importProject(store: LoomStore, projectId: string, raw: un
     throw new LoomError("VALIDATION_FAILED", `Export is for project "${data.project.id}", not "${projectId}". IDs are project-scoped; import into a project with the same ID.`);
   }
   if (store.countSources(projectId) > 0) throw new LoomError("ALREADY_EXISTS", `Project "${projectId}" already has sources; import only into an empty project.`);
-  if (data.sources.length > 0) {
-    await store.ingest(
-      projectId,
-      data.sources.map(({ source, text }) => ({
-        type: source.type,
-        text,
-        mediaType: source.mediaType,
-        ...(source.title === undefined ? {} : { title: source.title }),
-        ...(source.createdAt === undefined ? {} : { createdAt: source.createdAt }),
-      })),
-      { actor },
-    );
+
+  // Validate every record before writing anything: records must belong to this project
+  // and cite only sources that this import creates in it.
+  const importedSourceIds = new Set(data.sources.map(({ text }) => stableId("source", projectId, contentHash(text))));
+  const records: Array<{ id: string; projectId: string; spans: readonly SourceSpan[] }> = [...data.facts, ...data.decisions.map((d) => d.decision)];
+  for (const record of records) {
+    if (record.projectId !== projectId) {
+      throw new LoomError("VALIDATION_FAILED", `Record ${record.id} belongs to project "${record.projectId}", not "${projectId}"; nothing was imported.`);
+    }
+    if (record.spans.length === 0) throw new LoomError("VALIDATION_FAILED", `Record ${record.id} has no source spans; nothing was imported.`);
+    const foreign = record.spans.find((span) => !importedSourceIds.has(span.sourceId));
+    if (foreign !== undefined) {
+      throw new LoomError("VALIDATION_FAILED", `Record ${record.id} cites source ${foreign.sourceId}, which is not part of this export; nothing was imported.`);
+    }
   }
+
+  const outcomes =
+    data.sources.length === 0
+      ? []
+      : await store.ingest(
+          projectId,
+          data.sources.map(({ source, text }) => ({
+            type: source.type,
+            text,
+            mediaType: source.mediaType,
+            ...(source.title === undefined ? {} : { title: source.title }),
+            ...(source.createdAt === undefined ? {} : { createdAt: source.createdAt }),
+          })),
+          { actor },
+        );
+  try {
+    return writeImportedRecords(store, projectId, data, actor);
+  } catch (error) {
+    // Sources are ingested separately (payload files cannot join a SQLite transaction);
+    // remove them so a failed import leaves the project empty and can be retried.
+    for (const o of outcomes) if (o.status === "created") await store.deleteSource(projectId, o.source.id).catch(() => undefined);
+    throw error;
+  }
+}
+
+function writeImportedRecords(store: LoomStore, projectId: string, data: ProjectExport, actor: string): { sources: number; facts: number; decisions: number } {
   return store.transaction(() => {
     const runs = new Map<string, string>();
     const runFor = (sourceId: string) => {
@@ -395,6 +424,9 @@ export async function importProject(store: LoomStore, projectId: string, raw: un
         artifactRef: typeof e.artifactRef === "string" ? e.artifactRef : undefined,
         recordedBy: String(e.recordedBy),
         collectedAt: String(e.collectedAt),
+        ...(typeof e.importer === "string" ? { importer: e.importer } : {}),
+        ...(typeof e.importRef === "string" ? { importRef: e.importRef } : {}),
+        ...(typeof e.criterionHash === "string" ? { criterionHash: e.criterionHash } : {}),
       });
     }
     for (const d of data.dispositions) {
@@ -403,6 +435,8 @@ export async function importProject(store: LoomStore, projectId: string, raw: un
         disposition: d.disposition as "waived",
         actor: String(d.actor),
         reason: typeof d.reason === "string" ? d.reason : undefined,
+        ...(typeof d.packVersion === "string" ? { packVersion: d.packVersion } : {}),
+        ...(typeof d.criterionHash === "string" ? { criterionHash: d.criterionHash } : {}),
       });
     }
     if (data.revision !== undefined) store.state.set(projectId, "build.revision", data.revision);
