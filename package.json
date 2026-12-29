@@ -12,18 +12,21 @@
     "clean": "tsc -b --clean",
     "test": "vitest run",
     "check": "pnpm build && pnpm test",
+    "check:push": "bash scripts/check-push.sh",
     "eval": "node apps/eval/dist/main.js",
     "bundle": "node scripts/bundle-cli.mjs",
     "demo:svg": "pnpm build && node scripts/render-demo-svg.mjs",
     "release:check": "node scripts/release-check.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "licenses:audit": "node scripts/license-audit.mjs",
-    "secrets:scan": "node scripts/secret-scan.mjs"
+    "secrets:scan": "node scripts/secret-scan.mjs",
+    "prepare": "husky"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
+    "esbuild": "0.28.2",
+    "husky": "9.1.7",
     "typescript": "6.0.3",
-    "vitest": "5.0.5",
-    "esbuild": "0.28.2"
+    "vitest": "5.0.5"
   }
 }

@@ -1,0 +1,6 @@
+pnpm secrets:scan
+# Git exports GIT_DIR and friends to hooks; tests that use their own repositories must not inherit them.
+unset $(git rev-parse --local-env-vars)
+pnpm build
+pnpm licenses:audit
+pnpm test

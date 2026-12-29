@@ -14,6 +14,15 @@ pnpm test
 
 Inspector browser tests need Playwright's Chromium (`pnpm --filter @ai-plugin-toolkit/inspector exec playwright install chromium`); without it they are skipped with a message.
 
+## Git hooks
+
+`pnpm install` sets up Husky hooks. GitHub Actions starts only by hand, so these hooks are the regular gate:
+
+- **pre-commit:** secret scan, build, license audit and all unit tests.
+- **pre-push:** everything above plus the offline demo, the idempotent rerun, the extraction evaluation, the release gate and, on macOS, the clean-install check. Run it any time with `pnpm check:push`.
+
+The hooks use your current Node version. Run the CI workflow by hand to cover Node 22 and 24 on Linux and macOS.
+
 ## Before opening a pull request
 
 - `pnpm build && pnpm test` passes. TypeScript strict mode is the lint gate (no separate linter yet).
