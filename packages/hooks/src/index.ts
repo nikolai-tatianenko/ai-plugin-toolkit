@@ -105,7 +105,9 @@ export async function installHooks(options: { client: string; root: string; cli:
   let before = "";
   try { before = await readFile(file, "utf8"); if (!(await realpath(file)).startsWith(root + path.sep)) throw new LoomError("INVALID_PATH", "Hook settings escape the project."); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  const settings = before ? JSON.parse(before) : {};
+  let settings: any;
+  try { settings = before ? JSON.parse(before) : {}; }
+  catch (cause) { throw new LoomError("CONFIG_INVALID", `${file} is not valid JSON: ${(cause as Error).message}`, { cause }); }
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new LoomError("CONFIG_INVALID", "Hook settings must be an object.");
   settings.hooks ??= {};
   if (typeof settings.hooks !== "object" || Array.isArray(settings.hooks)) throw new LoomError("CONFIG_INVALID", "hooks must be an object.");

@@ -139,3 +139,19 @@ it("manages checklist templates and proposed shared memory through gated MCP too
     expect((await allowed.call("loom_shared_memory")).data.notes[0].value.status).toBe("proposed");
   } finally { await allowed.close(); }
 });
+
+it("redacts secrets in free-text tool output, not only structured data", async () => {
+  const secret = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX"; // secret-scan: synthetic
+  const store = await LoomStore.open({ storageDir: dir });
+  const [source] = await store.ingest("alpha", [{ type: "document", text: `Deploy key is ${secret} for offline reminders.` }], { actor: "t" });
+  const run = store.memory.startRun({ projectId: "alpha", sourceId: source!.source.id, promptVersion: "t" });
+  store.memory.insertFact({ id: "fct_0000000000000000000000000b", projectId: "alpha", statement: `Deploy key is ${secret}`, kind: "requirement", spans: [{ sourceId: source!.source.id, start: 0, end: 52 }], status: "candidate", createdAt: new Date().toISOString() }, run);
+  store.close();
+  const { call, close } = await connect(false);
+  try {
+    const context = await call("loom_context", { query: "deploy key offline reminders" });
+    expect(context.error).toBe(false);
+    expect(context.text).toContain("[REDACTED]");
+    expect(context.text).not.toContain(secret);
+  } finally { await close(); }
+});

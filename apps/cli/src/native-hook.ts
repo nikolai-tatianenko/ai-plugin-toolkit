@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { handleHook } from "@ai-plugin-toolkit/hooks";
-import { redactString } from "@ai-plugin-toolkit/core";
+import { redactSecrets, redactString } from "@ai-plugin-toolkit/core";
 import { withProject } from "./context.js";
 import { withUserStore } from "./commands/workspace.js";
 import { findProjectRoot } from "./config-file.js";
@@ -27,7 +27,7 @@ export async function runNativeHook(argv: string[]): Promise<number> {
     if (usage) {
       const pct = raw.context_window?.used_percentage;
       process.stdout.write(typeof pct === "number" ? `Context ${pct.toFixed(0)}%\n` : "Context Loom\n");
-    } else process.stdout.write(JSON.stringify(output) + "\n");
+    } else process.stdout.write(JSON.stringify(redactSecrets(output)) + "\n");
     return 0;
   } catch (error) {
     process.stderr.write(`loom hook: ${redactString((error as Error).message)}\n`);

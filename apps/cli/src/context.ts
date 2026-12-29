@@ -3,14 +3,14 @@ import { activePackId, loadBuiltinPack, loadPackFile, type TopicPack } from "@ai
 import { createBeadsAdapter } from "@ai-plugin-toolkit/adapter-beads";
 import { createTaskMasterAdapter } from "@ai-plugin-toolkit/adapter-taskmaster";
 import type { TaskAdapter } from "@ai-plugin-toolkit/core";
-import { LoomError, resolveProjectPath, type ProviderConfig } from "@ai-plugin-toolkit/core";
+import { LoomError, type ProviderConfig } from "@ai-plugin-toolkit/core";
 import { createAnthropicProvider } from "@ai-plugin-toolkit/provider-anthropic";
 import { createClaudeCodeProvider } from "@ai-plugin-toolkit/provider-claude-code";
 import { createOllamaProvider } from "@ai-plugin-toolkit/provider-ollama";
 import { Router, fixtureProviderFactory, hashingEmbedderFactory, type ProviderFactory } from "@ai-plugin-toolkit/router";
 import { permissionsRevision } from "@ai-plugin-toolkit/retrieval";
 import { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
-import { loadConfigFile, type LoadedConfig } from "./config-file.js";
+import { loadConfigFile, resolveContainedPath, type LoadedConfig } from "./config-file.js";
 
 /** A task adapter plus the lifecycle helpers every supported upstream provides. */
 export type ManagedTaskAdapter = TaskAdapter & { checkVersion(): Promise<string>; initialize(): Promise<"created" | "existing"> };
@@ -73,7 +73,7 @@ export async function withProject<T>(
   const loadActivated = async (activation: { packId: string; source: string }): Promise<TopicPack> => {
     if (activation.source === "workspace") return getChecklist(store, projectId, activation.packId).value.pack;
     if (activation.source === "builtin") return loadBuiltinPack(activation.packId);
-    const pack = await loadPackFile(resolveProjectPath(loaded.rootDir, activation.source, "pack file"));
+    const pack = await loadPackFile(resolveContainedPath(loaded.rootDir, activation.source, "pack file"));
     if (pack.id !== activation.packId) throw new LoomError("CONFIG_INVALID", `${activation.source} now defines pack "${pack.id}", but "${activation.packId}" was activated from it.`);
     return pack;
   };
@@ -121,14 +121,14 @@ export async function withProject<T>(
         tasks.adapter === "taskmaster"
           ? createTaskMasterAdapter({
               command: tasks.taskmaster.command,
-              projectDir: tasks.taskmaster.dir === "." ? loaded.rootDir : resolveProjectPath(loaded.rootDir, tasks.taskmaster.dir, "tasks.taskmaster.dir"),
+              projectDir: tasks.taskmaster.dir === "." ? loaded.rootDir : resolveContainedPath(loaded.rootDir, tasks.taskmaster.dir, "tasks.taskmaster.dir"),
               tag: tasks.taskmaster.tag,
               env,
               allowUntestedVersion: io.env.LOOM_TASKMASTER_ALLOW_UNTESTED === "1",
             })
           : createBeadsAdapter({
               command: tasks.beads.command,
-              beadsDir: resolveProjectPath(loaded.rootDir, tasks.beads.dir, "tasks.beads.dir"),
+              beadsDir: resolveContainedPath(loaded.rootDir, tasks.beads.dir, "tasks.beads.dir"),
               cwd: loaded.rootDir,
               env,
               actor,

@@ -2,7 +2,7 @@ import { exportWorkspace, importWorkspace, parseWorkspace } from "@ai-plugin-too
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { ARTIFACT_TYPES, generateArtifacts } from "@ai-plugin-toolkit/artifacts";
-import { LoomError, resolveProjectPath } from "@ai-plugin-toolkit/core";
+import { LoomError } from "@ai-plugin-toolkit/core";
 import {
   correctDecision,
   exportProject,
@@ -14,6 +14,7 @@ import {
   type ReviewAction,
 } from "@ai-plugin-toolkit/memory";
 import { withProject, type ProjectContext } from "../context.js";
+import { resolveContainedPath } from "../config-file.js";
 import { UsageError, type CommandResult } from "../io.js";
 
 interface Base {
@@ -72,7 +73,7 @@ async function filesUnder(dir: string): Promise<string[]> {
 
 /** After forgetting, regenerate artifacts and look for remaining copies of the removed text. */
 async function afterForget(ctx: ProjectContext, results: readonly ForgetResult[]) {
-  const outDir = resolveProjectPath(ctx.loaded.rootDir, ctx.loaded.config.artifacts.dir, "artifacts.dir");
+  const outDir = resolveContainedPath(ctx.loaded.rootDir, ctx.loaded.config.artifacts.dir, "artifacts.dir");
   const artifacts = await generateArtifacts({
     store: ctx.store,
     projectId: ctx.projectId,
@@ -153,7 +154,18 @@ export async function exportCommand(options: Base & { out?: string | undefined; 
 }
 
 export async function importCommand(options: Base & { file: string; cwd: string }): Promise<CommandResult> {
-  const raw = JSON.parse(await readFile(path.resolve(options.cwd, options.file), "utf8")) as unknown;
+  const file = path.resolve(options.cwd, options.file);
+  const text = await readFile(file, "utf8").catch((cause: NodeJS.ErrnoException) => {
+    if (cause.code === "ENOENT" || cause.code === "EISDIR") throw new LoomError("NOT_FOUND", `Cannot read ${file}: ${cause.code}.`, { cause });
+    throw cause;
+  });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (cause) {
+    throw new LoomError("VALIDATION_FAILED", `${file} is not valid JSON: ${(cause as Error).message}`, { cause });
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new LoomError("VALIDATION_FAILED", `${file} must contain a Loom export object.`);
   return withProject(options.rootDir, options, async (ctx) => {
     const workspace = parseWorkspace((raw as { workspace?: unknown }).workspace);
     if (exportWorkspace(ctx.store, ctx.projectId).length > 0) throw new LoomError("ALREADY_EXISTS", "Import requires empty workspace state.");

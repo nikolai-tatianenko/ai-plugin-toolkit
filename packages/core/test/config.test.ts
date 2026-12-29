@@ -67,6 +67,15 @@ describe("parseConfig", () => {
     expect(codeOf(() => parseConfig({ ...base, storage: { dir } }))).toBe("CONFIG_INVALID");
   });
 
+  it.each(["./evil.sh", "../bin/bd", "scripts/bd", ".bd", "bd;rm", ""])("rejects task command %j (relative or not a bare name)", (command) => {
+    expect(codeOf(() => parseConfig({ ...base, tasks: { adapter: "beads", beads: { command } } }))).toBe("CONFIG_INVALID");
+    expect(codeOf(() => parseConfig({ ...base, tasks: { adapter: "taskmaster", taskmaster: { command } } }))).toBe("CONFIG_INVALID");
+  });
+
+  it.each(["bd", "task-master", "bd-1.3", "/usr/local/bin/bd"])("accepts task command %j (PATH name or absolute)", (command) => {
+    expect(parseConfig({ ...base, tasks: { adapter: "beads", beads: { command } } }).tasks?.beads.command).toBe(command);
+  });
+
   it("reports JSON syntax errors as CONFIG_INVALID", () => {
     expect(codeOf(() => parseConfigText("{ not json"))).toBe("CONFIG_INVALID");
   });
