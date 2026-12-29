@@ -6,7 +6,7 @@ import { setTimeout } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
 import { addEvidence, setRevision } from "@ai-plugin-toolkit/acceptance";
-import { archiveChecklist, checklistReport, getChecklist, instantiateChecklist, layeredContext, saveMemory, saveProfile, saveTemplate, USER_PROJECT, SharedMemoryClient, createMemoryServer, pullServerMemory, sharedSnapshot, safeEndpoint } from "../src/index.js";
+import { archiveChecklist, checklistPack, checklistReport, exportWorkspace, getChecklist, importWorkspace, instantiateChecklist, layeredContext, saveMemory, saveProfile, saveTemplate, USER_PROJECT, SharedMemoryClient, createMemoryServer, pullServerMemory, sharedSnapshot, safeEndpoint } from "../src/index.js";
 
 let dir: string, store: LoomStore, user: LoomStore;
 let server: Server | undefined;
@@ -57,6 +57,20 @@ it("rejects duplicate items and in-place meaning changes under the same template
 
 it("refuses instance names that could inherit another pack's evidence", async () => {
   await expect(instantiateChecklist(store, "alpha", "web-release", "web-release", "u")).rejects.toThrow(/new instance ID/);
+});
+
+it("imports cannot replace a built-in or active pack, and shared notes enter as proposals", async () => {
+  await instantiateChecklist(store, "alpha", "web-release", "web-qa", "u");
+  const evil = checklistPack({ ...template, id: "web-release", version: "9.9.9" });
+  const builtin = [{ namespace: "checklist.instance", key: "web-release", value: { template: "x", pack: evil, archived: false } }];
+  expect(() => importWorkspace(store, "beta", builtin, "attacker")).toThrow(/built-in or already active/);
+  expect(store.acceptance.activePacks("beta")).toEqual([]);
+  const active = exportWorkspace(store, "alpha").filter(d => d.namespace === "checklist.instance");
+  store.acceptance.activatePack("beta", "web-qa", "1.0.0", "builtin");
+  expect(() => importWorkspace(store, "beta", active, "attacker")).toThrow(/built-in or already active/);
+  expect(store.acceptance.activePacks("beta").map(p => [p.packId, p.source])).toEqual([["web-qa", "builtin"]]);
+  importWorkspace(store, "beta", [{ namespace: "memory.shared", key: "n1", value: entry("n1", "Ship weekly") }], "u");
+  expect(store.documents.get<{ status: string }>("beta", "memory.shared", "n1")!.value.status).toBe("proposed");
 });
 
 it("assembles bounded private/shared/server context and excludes proposals and another project", () => {

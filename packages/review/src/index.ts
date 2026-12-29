@@ -67,7 +67,8 @@ export function httpReviewAdapter(target: ReviewTarget, token: string, transport
       return normalized(await api("POST", "", raw));
     },
     async update(number, body) {
-      const raw = target.provider === "github" ? { title: target.title, body } : { title: target.draft && !/^draft:/i.test(target.title) ? `Draft: ${target.title}` : target.title, description: body };
+      // Only the body: a person may have renamed the request or marked it ready, and a publish must not revert that.
+      const raw = target.provider === "github" ? { body } : { description: body };
       return normalized(await api(target.provider === "github" ? "PATCH" : "PUT", `/${number}`, raw));
     },
   };

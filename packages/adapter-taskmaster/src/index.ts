@@ -48,16 +48,38 @@ export function mapStatus(status: string | undefined): ExternalTask["status"] {
   return "open";
 }
 
+/**
+ * Task Master keeps only a one-line `description`; Loom writes the full text into
+ * `details` after the key marker. While `description` is still the projection Loom
+ * wrote, the full details body is the task's description; once a person changes
+ * `description`, that edit is what is reported.
+ */
+function loomDescription(task: TmTask): string | undefined {
+  const lines = task.details?.split(/\r?\n/) ?? [];
+  const marker = lines.findIndex((l) => l.startsWith(KEY_MARKER));
+  if (marker < 0) return task.description || undefined;
+  const body = lines.slice(marker + 1).join("\n").replace(/^\n/, "");
+  if ((task.description ?? "") === projectedDescription(task.title, body)) return body || undefined;
+  return task.description || undefined;
+}
+
+/** The one-line description `createTask` derives from a draft. */
+function projectedDescription(title: string, description: string | undefined): string {
+  return description?.split("\n")[0]?.trim() || title;
+}
+
 export function toExternalTask(task: TmTask): ExternalTask {
   const key = task.details?.split(/\r?\n/).find((l) => l.startsWith(KEY_MARKER))?.slice(KEY_MARKER.length).trim();
   const deps = (task.dependencies ?? []).map(String);
+  const description = loomDescription(task);
   return {
     externalId: String(task.id),
     title: task.title,
-    ...(task.description ? { description: task.description } : {}),
+    ...(description ? { description } : {}),
     status: mapStatus(task.status),
-    // No revision field upstream: a hash of the fields Loom reads stands in for it.
-    revision: contentHash(JSON.stringify([task.title, task.description ?? "", task.details ?? "", task.status ?? "", deps])).slice(0, 16),
+    // No revision field upstream: a hash of the content fields stands in for it. Status is
+    // left out on purpose: Task Master owns it, and a status change is not a content edit.
+    revision: contentHash(JSON.stringify([task.title, task.description ?? "", task.details ?? "", deps])).slice(0, 16),
     ...(key ? { idempotencyKey: key } : {}),
     ...(deps.length > 0 ? { dependsOn: deps } : {}),
   };
@@ -203,7 +225,7 @@ export class TaskMasterAdapter implements TaskAdapter {
   async createTask(draft: TaskDraft): Promise<ExternalTask> {
     await this.checkVersion();
     // Manual creation needs both --title and --description; otherwise Task Master would call an AI provider.
-    const description = draft.description?.split("\n")[0]?.trim() || draft.title;
+    const description = projectedDescription(draft.title, draft.description);
     const details = `${KEY_MARKER} ${draft.idempotencyKey}\n\n${draft.description ?? ""}`.trimEnd();
     await this.run(["add-task", `--title=${draft.title}`, `--description=${description}`, `--details=${details}`, `--tag=${this.o.tag}`, `--file=${this.o.tasksFile}`]);
     const created = (await this.readTasks()).find((t) => t.idempotencyKey === draft.idempotencyKey);
