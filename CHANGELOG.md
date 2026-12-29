@@ -2,6 +2,11 @@
 
 All notable changes. Versions follow the project milestones. Nothing has been published to a package registry.
 
+## Unreleased
+
+- Run all unit tests, the build, the secret scan and the license audit before each commit, and the full CI check set before each push (Husky).
+- Start GitHub Actions only by hand and turn off Dependabot updates.
+
 ## 0.4.0 (2026-11-27)
 
 First tagged release, covering milestones v0.1 to v0.4. Installed from source; not published to a package registry.
