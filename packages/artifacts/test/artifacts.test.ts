@@ -109,6 +109,44 @@ describe("artifact generation", () => {
     expect(await readFile(file, "utf8")).toBe("# My own facts file\n");
   });
 
+  it("never overwrites a file without loom markers, even with force", async () => {
+    await generate();
+    const file = path.join(out, "FACTS.md");
+    await writeFile(file, "# My own facts file\n");
+    expect(byName(await generate({ force: true }))["FACTS.md"]!.status).toBe("conflict");
+    expect(await readFile(file, "utf8")).toBe("# My own facts file\n");
+  });
+
+  it("keeps user text above the generated header when regenerating", async () => {
+    await generate();
+    const file = path.join(out, "STATUS.md");
+    await writeFile(file, `---\ntitle: My notes above\n---\n${await readFile(file, "utf8")}`);
+    answerQuestion(store, "habit", pack, { question: "accounts", value: "no", actor: "pat" });
+    expect(byName(await generate())["STATUS.md"]).toMatchObject({ status: "updated", revision: 2 });
+    const text = await readFile(file, "utf8");
+    expect(text.startsWith("---\ntitle: My notes above\n---\n<!-- loom:artifact name=STATUS.md type=status revision=2 ")).toBe(true);
+    expect(splitManaged(text)).toMatchObject({ prefix: "---\ntitle: My notes above\n---\n", header: { revision: 2 } });
+  });
+
+  it("without a stored record, checks the generated region against its header hash", async () => {
+    await generate();
+    const plan = path.join(out, "PLAN.md");
+    const vision = path.join(out, "VISION.md");
+    const edited = (await readFile(plan, "utf8")).replace("## Work", "## Work (reordered by Pat)");
+    await writeFile(plan, edited);
+    const untouched = await readFile(vision, "utf8");
+    // A fresh store (e.g. .loom deleted) has no artifact records.
+    store.close();
+    store = await LoomStore.open({ storageDir: path.join(dir, ".loom-fresh") });
+    store.ensureProject("habit", "Habit");
+    const outcomes = byName(await generate());
+    expect(outcomes["PLAN.md"]).toMatchObject({ status: "conflict" });
+    expect(outcomes["PLAN.md"]!.reason).toMatch(/does not match its loom header/);
+    expect(await readFile(plan, "utf8")).toBe(edited);
+    expect(outcomes["VISION.md"]!.status).toBe("created");
+    expect(untouched).toContain("<!-- loom:generated:end -->");
+  });
+
   it("recreates a deleted file at the same revision when inputs are unchanged", async () => {
     await generate();
     await rm(path.join(out, "VISION.md"));

@@ -7,6 +7,14 @@ All notable changes. Versions follow the project milestones. Nothing has been pu
 - Run all unit tests, the build, the secret scan and the license audit before each commit, and the full CI check set before each push (Husky).
 - Start GitHub Actions only by hand and turn off Dependabot updates.
 
+### Fixes from a full code review
+- Security: the task tool `command` in `loom.config.json` must be a bare program name or an absolute path; project paths (storage, artifacts, packs, task dirs) are checked after resolving symlinks; the private user store can no longer live inside the project; `loom_context`, MCP errors and native hook output are redacted; imports cannot write records into another project; evidence speaker/source attributes are escaped.
+- Memory and search: atomic, retryable project import; a decision quoted by both user and assistant is no longer recorded as user-confirmed; decision order uses evidence time first; search filters by kind and status before the limit; ingest and source deletion invalidate the search cache; concurrent database opens and migrations are safe.
+- Task sync: remote edits are no longer swallowed by dependency links or lost after adopting an interrupted create; Task Master status changes no longer look like content edits; the sync lock is renewed and a lost lock aborts the run; `keep-local` refuses to overwrite a newer remote edit; review updates no longer rename merge requests; workspace import cannot replace a built-in pack and imports shared notes as proposed.
+- Models: the cost budget is enforced on known spend even when some attempts have unknown cost; tokens billed for truncated or refused responses are counted and truncation is not retried on the same provider; embeddings use the embedding model.
+- Acceptance and artifacts: evidence recorded against an earlier criterion definition is stale (schema v5); regeneration keeps text above the generated block and never overwrites an unmarked or hand-edited file.
+- Normalization no longer changes meaning for inflected verbs or "in addition to"; the secret scan detects GitHub fine-grained, Stripe, Google and AWS keys and encrypted/PGP private keys.
+
 ## 0.4.0 (2026-11-27)
 
 First tagged release, covering milestones v0.1 to v0.4. Installed from source; not published to a package registry.

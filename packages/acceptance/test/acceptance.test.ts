@@ -195,3 +195,18 @@ describe("condition rationale", () => {
     expect(c.applicabilityRationale).not.toContain("personal-data");
   });
 });
+
+it("treats evidence recorded against an earlier criterion definition as stale", () => {
+  const index = pack.criteria.findIndex((c) => c.applicableWhen === undefined);
+  const key = pack.criteria[index]!.id;
+  evidence(key, "passed", pack.criteria[index]!.verification.environments[0]!);
+  const evaluate = (p: TopicPack) => evaluatePack(store, P, p).criteria.find((c) => c.key === key)!;
+  expect(evaluate(pack).verification).toBe("passed");
+
+  const upgraded = structuredClone(pack);
+  upgraded.version = "9.9.9";
+  upgraded.criteria[index]!.expected = "A different, stricter requirement";
+  const after = evaluate(upgraded);
+  expect(after.verification).toBe("stale");
+  expect(after.notes.join("\n")).toMatch(/earlier definition/);
+});

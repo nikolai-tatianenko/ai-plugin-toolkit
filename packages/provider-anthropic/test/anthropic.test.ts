@@ -140,6 +140,17 @@ describe("Anthropic provider (SDK against a local stub)", () => {
     );
   });
 
+  it("attaches billed usage and cost to max_tokens and refusal failures", async () => {
+    for (const stop_reason of ["max_tokens", "refusal"]) {
+      handler = (_body, _req, res) => reply(res, 200, message({ stop_reason, usage: { input_tokens: 1000, output_tokens: 200 } }));
+      const error = await provider().complete({ model: "claude-opus-5-5", messages: [{ role: "user", content: "x" }] }, { signal: signal() }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ProviderError);
+      const usage = (error as ProviderError).details?.usage as { inputTokens: number; outputTokens: number; costUsd: number | null };
+      expect(usage).toMatchObject({ inputTokens: 1000, outputTokens: 200 });
+      expect(usage.costUsd).toBeGreaterThan(0);
+    }
+  });
+
   it("maps an aborted request to cancelled", async () => {
     handler = () => {}; // never answers
     const controller = new AbortController();

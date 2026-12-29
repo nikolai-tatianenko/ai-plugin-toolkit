@@ -64,6 +64,15 @@ export interface RouteOptions<T> {
   validate?: (result: CompletionResult) => T;
 }
 
+/** Usage an adapter attached to a failure (`details.usage`), if well-formed. */
+function failureUsage(error: ProviderError): CompletionResult["usage"] | undefined {
+  const usage = error.details?.usage as Partial<CompletionResult["usage"]> | undefined;
+  if (usage === undefined || usage === null || typeof usage !== "object") return undefined;
+  if (typeof usage.inputTokens !== "number" || typeof usage.outputTokens !== "number") return undefined;
+  const costUsd = typeof usage.costUsd === "number" ? usage.costUsd : null;
+  return { ...usage, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, costUsd } as CompletionResult["usage"];
+}
+
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -130,6 +139,10 @@ export class Router {
     const traces: RoutingTrace[] = [];
     const failures: Array<{ provider: string; category: string; message: string }> = [];
     const totals = { inputTokens: 0, outputTokens: 0, costUsd: 0 as number | null };
+    // Spend with known pricing. The budget is always enforced against this, even after an
+    // attempt with unknown cost has made the reported total `null`.
+    let knownSpendUsd = 0;
+    let unknownCostAttempts = 0;
     let attemptsMade = 0;
 
     const trace = (t: Omit<RoutingTrace, "task" | "at">) => {
@@ -141,12 +154,15 @@ export class Router {
       totals.inputTokens += usage.inputTokens;
       totals.outputTokens += usage.outputTokens;
       totals.costUsd = totals.costUsd === null || usage.costUsd === null ? null : totals.costUsd + usage.costUsd;
+      if (usage.costUsd === null) unknownCostAttempts++;
+      else knownSpendUsd += usage.costUsd;
     };
 
     for (const [index, name] of policy.providers.entries()) {
       const providerConfig = config.providers[name];
       const role = index === 0 ? "primary" : `fallback #${index}`;
-      const model = providerConfig?.model;
+      // Embedding calls use the provider's embedding model; the chat model is only a fallback.
+      const model = needs.includes("embeddings") ? (providerConfig?.embeddingModel ?? providerConfig?.model) : providerConfig?.model;
       const skip = (category: string, reason: string) => {
         trace({ provider: name, model, attempt: 0, outcome: "skipped", category, reason: `${role}: ${reason}` });
         failures.push({ provider: name, category, message: reason });
@@ -188,11 +204,12 @@ export class Router {
         if (routeOptions.signal?.aborted) {
           throw new LoomError("CANCELLED", `Routing "${task}" was cancelled.`, { details: { task } });
         }
-        if (policy.maxCostUsd !== undefined && totals.costUsd !== null && totals.costUsd >= policy.maxCostUsd) {
+        if (policy.maxCostUsd !== undefined && knownSpendUsd >= policy.maxCostUsd) {
+          const unknown = unknownCostAttempts > 0 ? ` (plus ${unknownCostAttempts} attempt(s) of unknown cost)` : "";
           throw new LoomError(
             "BUDGET_EXCEEDED",
-            `Routing "${task}" stopped: spent $${totals.costUsd.toFixed(4)} of a $${policy.maxCostUsd} budget.`,
-            { details: { task, spentUsd: totals.costUsd, budgetUsd: policy.maxCostUsd, traces } },
+            `Routing "${task}" stopped: spent $${knownSpendUsd.toFixed(4)}${unknown} of a $${policy.maxCostUsd} budget.`,
+            { details: { task, spentUsd: knownSpendUsd, unknownCostAttempts, budgetUsd: policy.maxCostUsd, traces } },
           );
         }
         attemptsMade++;
@@ -223,6 +240,9 @@ export class Router {
             throw new LoomError("CANCELLED", `Routing "${task}" was cancelled.`, { details: { task }, cause: raw });
           }
           const error = raw instanceof ProviderError ? raw : new ProviderError("unknown", (raw as Error)?.message ?? String(raw), { cause: raw });
+          // Billed failures (truncation, refusal) report usage on the error; count it so the budget applies.
+          const usage = failureUsage(error);
+          if (usage !== undefined) addUsage(usage);
           trace({
             provider: name,
             model,
@@ -231,9 +251,11 @@ export class Router {
             category: error.category,
             reason: `${role}: ${error.message}`,
             latencyMs: now() - started,
+            ...(usage === undefined ? {} : { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd }),
           });
           failures.push({ provider: name, category: error.category, message: error.message });
-          if (!error.transient || attempt === policy.maxAttempts) break;
+          // A truncated answer would be truncated again at the same limit: fall through to the next provider.
+          if (!error.transient || error.category === "truncated" || attempt === policy.maxAttempts) break;
           await sleep(Math.min(250 * 2 ** (attempt - 1), 4_000));
         }
       }

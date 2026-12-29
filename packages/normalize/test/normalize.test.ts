@@ -48,6 +48,21 @@ describe("meaning is preserved or the original is used", () => {
     expect(normalizeWithRules('He said "utilize it".').output).toBe('He said "utilize it".');
   });
 
+  it("keeps inflection when substituting verbs", () => {
+    const out = (t: string) => normalizeWithRules(t).output;
+    expect(out("The job was terminated by the operator.")).toBe("The job was stopped by the operator.");
+    expect(out("It terminates early and terminating it is safe.")).toBe("It stops early and stopping it is safe.");
+    expect(out("The service utilized the cache and commenced the sync.")).toBe("The service used the cache and started the sync.");
+    expect(out("It utilizes and utilises caches; it commences and facilitates.")).toBe("It uses and uses caches; it starts and helps.");
+    expect(out("We facilitated it and are commencing now.")).toBe("We helped it and are starting now.");
+    expect(out("Tests demonstrated the bug, which was demonstrated twice; it demonstrates that.")).toBe("Tests showed the bug, which was shown twice; it shows that.");
+  });
+
+  it("does not rewrite the preposition \"in addition to\"", () => {
+    expect(normalizeWithRules("In addition to the token, rotate the key.").output).toBe("In addition to the token, rotate the key.");
+    expect(normalizeWithRules("In addition, rotate the key.").output).toBe("Also, rotate the key.");
+  });
+
   it("falls back to the original when a model rewrite drops a negation, a number or a placeholder", async () => {
     const original = "Do not retry more than 3 times unless `force` is set.";
     const dropsNot = await normalizeWithModel(original, modelRouter((t) => t.replace("Do not retry", "Retry")));

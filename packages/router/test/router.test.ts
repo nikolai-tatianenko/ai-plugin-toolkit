@@ -204,6 +204,59 @@ describe("Router", () => {
     expect((await unknown.r.complete("extraction", msg)).usage.costUsd).toBeNull();
   });
 
+  it("keeps enforcing the budget on known spend after an attempt of unknown cost", async () => {
+    let paid = 0;
+    const { r } = router(config({ policy: { providers: ["a", "b"], maxAttempts: 5, maxCostUsd: 0.01 } }), {
+      a: () => provider("remote", async () => ok("{bad", null)),
+      b: () => provider("local", async () => (paid++, ok("{bad", 1))),
+    });
+    const error = await failure(r.complete("extraction", msg, { validate: (res) => JSON.parse(res.text) as unknown }));
+    expect(error.code).toBe("BUDGET_EXCEEDED");
+    expect(paid).toBe(1);
+    expect(error.details).toMatchObject({ spentUsd: 1, unknownCostAttempts: 5 });
+  });
+
+  it("counts usage reported on a billed failure and does not retry truncation on the same provider", async () => {
+    let aCalls = 0;
+    const truncated = () => new ProviderError("truncated", "hit max tokens", { details: { usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.02 } } });
+    const { r, traces } = router(config({ policy: { providers: ["a", "b"], maxAttempts: 3 } }), {
+      a: () => provider("remote", async () => { aCalls++; throw truncated(); }),
+      b: () => provider("local", async () => ok("from b")),
+    });
+    const result = await r.complete("extraction", msg);
+    expect(aCalls).toBe(1);
+    expect(result.provider).toBe("b");
+    expect(result.usage).toMatchObject({ inputTokens: 110, outputTokens: 55, costUsd: 0.021 });
+    expect(traces[0]).toMatchObject({ outcome: "error", category: "truncated", costUsd: 0.02 });
+
+    let bCalls = 0;
+    const budget = router(config({ policy: { providers: ["a", "b"], maxAttempts: 3, maxCostUsd: 0.01 } }), {
+      a: () => provider("remote", async () => { throw truncated(); }),
+      b: () => provider("local", async () => (bCalls++, ok("b"))),
+    });
+    expect((await failure(budget.r.complete("extraction", msg))).code).toBe("BUDGET_EXCEEDED");
+    expect(bCalls).toBe(0);
+  });
+
+  it("embeds with the provider's embedding model, falling back to the chat model", async () => {
+    const seen: Array<string | undefined> = [];
+    const embedder = (): ProviderAdapter =>
+      defineProvider({
+        manifest: { kind: "provider", name: "emb", version: "1.0.0", location: "local", capabilities: ["embeddings"] },
+        embed: async (texts, { model }) => (seen.push(model), { vectors: texts.map(() => [1]), model: model ?? "default", usage: { inputTokens: 1, outputTokens: 0, costUsd: 0 } }),
+      });
+    const cfg = config({
+      providers: { a: { adapter: "a", location: "local", model: "chat-a", embeddingModel: "embed-a" }, b: { adapter: "b", location: "local", model: "chat-b" } },
+      policy: { providers: ["a"] },
+    });
+    const { r, traces } = router(cfg, { a: embedder, b: embedder });
+    await r.embed("extraction", ["x"]);
+    const onlyChat = router({ ...cfg, routing: { extraction: { ...cfg.routing.extraction, providers: ["b"] } } }, { a: embedder, b: embedder });
+    await onlyChat.r.embed("extraction", ["x"]);
+    expect(seen).toEqual(["embed-a", "chat-b"]);
+    expect(traces[0]?.model).toBe("embed-a");
+  });
+
   it("skips providers that lack a required capability", async () => {
     const { r, traces } = router(config(), {
       a: () => provider("remote", async () => ok("x"), ["complete"]),

@@ -126,7 +126,15 @@ function verificationOf(
 ): { verification: Criterion["verification"]; evidenceIds: string[] } {
   const accepted = new Set<string>(criterion.verification.environments);
   const usable: StoredEvidence[] = [];
+  const definition = criterionHash(criterion);
+  let redefined = false;
   for (const item of evidence) {
+    if (item.criterionHash !== undefined && item.criterionHash !== definition) {
+      // Collected against a different definition of this criterion (e.g. before a pack upgrade).
+      notes.push(`${item.id}: ${item.result} was recorded against an earlier definition of this criterion; record new evidence`);
+      redefined = true;
+      continue;
+    }
     if (!accepted.has(item.environment.kind)) {
       // e.g. emulator or mock evidence for a physical-device requirement.
       notes.push(`${item.id}: ${item.environment.kind} evidence does not satisfy this criterion (accepts ${[...accepted].join(", ")})`);
@@ -147,7 +155,7 @@ function verificationOf(
     notes.push(`${last.id}: ${last.result} at revision ${last.revision}, but the current revision is ${revision}`);
     return { verification: "stale", evidenceIds: [] };
   }
-  return { verification: "not-checked", evidenceIds: [] };
+  return { verification: redefined ? "stale" : "not-checked", evidenceIds: [] };
 }
 
 /**

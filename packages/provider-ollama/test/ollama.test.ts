@@ -62,8 +62,11 @@ describe("Ollama provider (local HTTP stub)", () => {
     await expect(p.complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() })).rejects.toMatchObject({ category: "bad-request", transient: false });
     handler = () => ({ status: 500, body: { error: "boom" } });
     await expect(p.complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() })).rejects.toMatchObject({ category: "server-error", transient: true });
-    handler = () => ({ status: 200, body: { message: { content: "x" }, done_reason: "length" } });
-    await expect(p.complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() })).rejects.toBeInstanceOf(ProviderError);
+    handler = () => ({ status: 200, body: { message: { content: "x" }, done_reason: "length", prompt_eval_count: 3, eval_count: 4 } });
+    await expect(p.complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() })).rejects.toMatchObject({
+      category: "truncated",
+      details: { usage: { inputTokens: 3, outputTokens: 4, costUsd: 0 } },
+    });
     const down = createOllamaProvider({ baseUrl: "http://127.0.0.1:1", model: "m" });
     await expect(down.complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() })).rejects.toMatchObject({ category: "network" });
   });
