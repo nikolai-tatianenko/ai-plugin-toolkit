@@ -369,6 +369,14 @@ export const MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 5,
+    name: "evidence-criterion-hash",
+    sql: `
+      -- Evidence remembers the criterion definition it was collected against, like dispositions do.
+      ALTER TABLE evidence ADD COLUMN criterion_hash TEXT;
+    `,
+  },
 ];
 
 const BOOKKEEPING = `
@@ -381,6 +389,11 @@ const BOOKKEEPING = `
 
 export function currentSchemaVersion(db: DatabaseSync): number {
   db.exec(BOOKKEEPING);
+  const row = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get() as { version: number | null };
+  return row.version ?? 0;
+}
+
+function appliedVersion(db: DatabaseSync): number {
   const row = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get() as { version: number | null };
   return row.version ?? 0;
 }
@@ -410,6 +423,12 @@ export function migrate(db: DatabaseSync, migrations: readonly Migration[] = MIG
   for (const migration of ordered.slice(from)) {
     db.exec("BEGIN IMMEDIATE");
     try {
+      // Another connection may have applied this migration since `from` was read:
+      // re-read the version under the write lock and skip what is already applied.
+      if (appliedVersion(db) >= migration.version) {
+        db.exec("COMMIT");
+        continue;
+      }
       db.exec(migration.sql);
       db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(
         migration.version,

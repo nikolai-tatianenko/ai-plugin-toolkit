@@ -135,7 +135,8 @@ export class LoomStore {
     }
     const db = new DatabaseSync(databasePath);
     try {
-      db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;");
+      // busy_timeout first, so the WAL switch and the migration locks wait for concurrent openers.
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;");
       const migrations = options.migrations ?? MIGRATIONS;
       const from = currentSchemaVersion(db);
       if (from > 0 && from < migrations.length) {
@@ -283,6 +284,8 @@ export class LoomStore {
         outcomes.push({ source, status: result.changes > 0 ? "created" : "existing" });
       }
       const created = outcomes.filter((o) => o.status === "created").map((o) => o.source.id);
+      // New sources change what retrieval can return; invalidate revision-keyed caches.
+      if (created.length > 0) this.memory.bump(projectId);
       this.recordAudit(projectId, "sources.ingest", options.actor, created);
       return outcomes;
     });
@@ -336,6 +339,7 @@ export class LoomStore {
       this.db.prepare("DELETE FROM memory_fts WHERE project_id = ? AND record_id = ?").run(projectId, sourceId);
       this.db.prepare("DELETE FROM record_sources WHERE project_id = ? AND source_id = ?").run(projectId, sourceId);
       this.db.prepare("DELETE FROM sources WHERE project_id = ? AND id = ?").run(projectId, sourceId);
+      this.memory.bump(projectId);
     });
     let payloadRemoved = false;
     if (source.content.kind === "file") {

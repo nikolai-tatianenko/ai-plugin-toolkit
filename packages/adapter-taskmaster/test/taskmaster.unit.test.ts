@@ -63,6 +63,17 @@ describe("Task Master adapter (fake CLI)", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("reports Loom's full text while the one-line description is its projection, and ignores status in the revision", () => {
+    const base = { id: 1, title: "T", description: "First line", details: "loom-idempotency-key: k\n\nFirst line\nmore", status: "pending" };
+    const loom = toExternalTask(base);
+    expect(loom.description).toBe("First line\nmore");
+    expect(toExternalTask({ ...base, status: "done" }).revision).toBe(loom.revision);
+    // A person edits the description in Task Master: that edit is what is reported.
+    expect(toExternalTask({ ...base, description: "Rewritten" }).description).toBe("Rewritten");
+    // No description in the draft: Task Master got the title, Loom reports none.
+    expect(toExternalTask({ id: 2, title: "T", description: "T", details: "loom-idempotency-key: k" }).description).toBeUndefined();
+  });
+
   it("does not declare updateTask (no non-AI update exists upstream)", () => {
     const a = createTaskMasterAdapter({ projectDir: "/tmp", exec: async () => ({ stdout: "", stderr: "", exitCode: 0 }) });
     expect(a.manifest.capabilities).toEqual(["readTasks", "createTask", "linkDependency"]);
@@ -117,6 +128,9 @@ describe("shared sync scenarios against the fake Task Master CLI", () => {
         const data = JSON.parse(await readFile(file, "utf8")) as { master: { tasks: Array<{ id: number; title: string }> } };
         data.master.tasks.find((t) => String(t.id) === id)!.title = title;
         await writeFile(file, JSON.stringify(data));
+      },
+      setStatus: async (id, status) => {
+        await fakeTaskMaster(workDir)("task-master", ["set-status", `--id=${id}`, `--status=${status === "closed" ? "done" : status === "open" ? "pending" : status}`]);
       },
       writes: () => calls.filter((c) => c[0] === "add-task" || c[0] === "add-dependency").length,
       cleanup: async () => {},

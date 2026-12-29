@@ -57,6 +57,12 @@ class MemoryTasks implements TaskAdapter {
     task.dependsOn = [...new Set([...(task.dependsOn ?? []), dependsOn])];
     task.revision = `r${++this.rev}`;
   }
+  /** Status changes bump the revision, as Beads' updated_at does. */
+  setStatus(id: string, status: ExternalTask["status"]): void {
+    const task = this.tasks.get(id)!;
+    task.status = status;
+    task.revision = `r${++this.rev}`;
+  }
   edit(id: string, title: string): void {
     const task = this.tasks.get(id)!;
     task.title = title;
@@ -70,6 +76,7 @@ describe("task sync core (in-memory reference adapter)", () => {
     return {
       adapter: memory,
       editRemote: async (id, title) => memory.edit(id, title),
+      setStatus: async (id, status) => memory.setStatus(id, status),
       writes: () => memory.writes,
       cleanup: async () => {},
     };
@@ -144,5 +151,118 @@ describe("two-way reconciliation (reference adapter)", () => {
     await expect(sync()).rejects.toMatchObject({ code: "CONFLICT" });
     store.tasks.releaseLock(P, "sync.memory", "other-process");
     await expect(sync()).resolves.toMatchObject({ status: "ok" });
+  });
+});
+
+describe("sync regressions (reference adapter, hand-built plans)", () => {
+  let dir: string;
+  let store: LoomStore;
+  let memory: MemoryTasks;
+  const P = "p";
+  const crit = (key: string, title: string, dependsOn: string[] = []) => ({
+    id: `crit_${key}`, key, applicability: "applicable", verification: "missing", disposition: "open", taskTitle: title, taskDescription: "do it",
+    severity: "major", expected: "x", verificationMethod: "m", acceptedEnvironments: ["ci"], dependsOn,
+  });
+  const plan = (...criteria: ReturnType<typeof crit>[]) => [{ pack: { id: "pk" }, criteria }] as unknown as Parameters<typeof applySync>[3];
+  const sync = (evaluations: Parameters<typeof applySync>[3], extra: Partial<Parameters<typeof applySync>[4]> = {}) =>
+    applySync(store, P, memory, evaluations, { allowWrites: true, actor: "t", ...extra });
+  const byTask = (changes: Array<{ taskId: string; kind: string }>, taskId: string) => changes.filter((c) => c.taskId === taskId).map((c) => c.kind);
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "loom-sync-reg-"));
+    store = await LoomStore.open({ storageDir: dir });
+    store.ensureProject(P, "P");
+    memory = defineTaskAdapter(new MemoryTasks());
+  });
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("linking a dependency does not swallow a remote edit made before the run", async () => {
+    const first = await sync(plan(crit("a", "A")));
+    const ext = first.applied[0]!.externalId!;
+    memory.edit(ext, "Human edit");
+    await sync(plan(crit("a", "A", ["b"]), crit("b", "B")));
+    const third = await sync(plan(crit("a", "A", ["b"]), crit("b", "B")));
+    expect(third.changes.find((c) => c.externalId === ext)!.kind).toBe("conflict");
+    expect(memory.tasks.get(ext)!.title).toBe("Human edit");
+  });
+
+  it("an adopted task whose content differs stays reported after the run", async () => {
+    await sync(plan(crit("a", "A v1")), { afterRemoteCreate: () => { throw new Error("crash"); } });
+    const retry = await sync(plan(crit("a", "A v2")));
+    expect(retry.changes.map((c) => c.kind).sort()).toEqual(["adopt", "conflict"]);
+    expect((await sync(plan(crit("a", "A v2")))).changes.map((c) => c.kind)).toEqual(["unchanged"]);
+    expect(remoteConflicts(store, P).map((t) => [t.title, t.remoteTitle])).toEqual([["A v2", "A v1"]]);
+    expect([...memory.tasks.values()].map((t) => t.title)).toEqual(["A v1"]);
+  });
+
+  it("a status-only remote change is not an edit: pull ignores it and a later plan change still updates", async () => {
+    const ext = (await sync(plan(crit("a", "A")))).applied[0]!.externalId!;
+    memory.setStatus(ext, "closed");
+    expect((await previewSync(store, P, memory, plan(crit("a", "A")))).changes.map((c) => c.kind)).toEqual(["unchanged"]);
+    memory.setStatus(ext, "in-progress");
+    const updated = await sync(plan(crit("a", "A2")));
+    expect(updated.changes.map((c) => c.kind)).toEqual(["update"]);
+    expect(memory.tasks.get(ext)!.title).toBe("A2");
+    memory.setStatus(ext, "closed");
+    const pulled = await pullRemote(store, P, memory, "t");
+    expect(pulled.edited).toEqual([]);
+    expect(remoteConflicts(store, P)).toEqual([]);
+  });
+
+  it("an update refused as CONFLICT is reported once, not as update and conflict", async () => {
+    const ext = (await sync(plan(crit("a", "A")))).applied[0]!.externalId!;
+    const update = memory.updateTask.bind(memory);
+    memory.updateTask = async (id, patch, expected) => {
+      memory.edit(id, "Edited during sync");
+      return update(id, patch, expected);
+    };
+    const result = await sync(plan(crit("a", "A2")));
+    expect(byTask(result.changes, result.changes[0]!.taskId)).toEqual(["conflict"]);
+    expect(result.counts).toEqual({ conflict: 1 });
+    expect(memory.tasks.get(ext)!.title).toBe("Edited during sync");
+  });
+
+  it("stops before the next remote write once the lock was lost", async () => {
+    const create = memory.createTask.bind(memory);
+    memory.createTask = async (draft) => {
+      const task = await create(draft);
+      // Another run takes over a lock it considers stale.
+      expect(store.tasks.acquireLock(P, "sync.memory", "other-run", 0)).toBe(true);
+      return task;
+    };
+    await expect(sync(plan(crit("a", "A"), crit("b", "B")))).rejects.toMatchObject({ code: "CONFLICT", details: { lockLost: true } });
+    expect(memory.tasks.size).toBe(1);
+    expect(store.tasks.mappings(P, "memory")).toEqual([]);
+    expect(store.tasks.runs(P).map((r) => r.status)).toContain("error");
+    store.tasks.releaseLock(P, "sync.memory", "other-run");
+    memory.createTask = create;
+    const retry = await sync(plan(crit("a", "A"), crit("b", "B")));
+    expect(retry.changes.map((c) => c.kind).sort()).toEqual(["adopt", "create"]);
+    expect(memory.tasks.size).toBe(2);
+  });
+
+  it("keep-local refuses to overwrite a remote edit newer than the recorded one", async () => {
+    const ext = (await sync(plan(crit("a", "A")))).applied[0]!.externalId!;
+    memory.edit(ext, "Seen edit");
+    await pullRemote(store, P, memory, "t");
+    memory.edit(ext, "Newer unseen edit");
+    const taskId = store.tasks.mappings(P, "memory")[0]!.taskId;
+    await expect(resolveRemoteEdit(store, P, memory, { taskId, keep: "local", actor: "lead", allowWrites: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(memory.tasks.get(ext)!.title).toBe("Newer unseen edit");
+    await pullRemote(store, P, memory, "t");
+    await resolveRemoteEdit(store, P, memory, { taskId, keep: "local", actor: "lead", allowWrites: true });
+    expect(memory.tasks.get(ext)!.title).toBe("A");
+  });
+
+  it("pull skips retired tasks", async () => {
+    const ext = (await sync(plan(crit("a", "A")))).applied[0]!.externalId!;
+    await sync(plan(crit("b", "B")));
+    memory.edit(ext, "Edited after retirement");
+    const pulled = await pullRemote(store, P, memory, "t");
+    expect(pulled.edited).toEqual([]);
+    expect(remoteConflicts(store, P)).toEqual([]);
   });
 });

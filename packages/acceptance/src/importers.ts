@@ -2,7 +2,7 @@ import { z } from "zod";
 import { EvidenceEnvironmentKindSchema, LoomError, contentHash, parseWith } from "@ai-plugin-toolkit/core";
 import type { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
 import { REVISION_KEY, criterionId, resolveCriterion } from "./evaluate.js";
-import type { PackCriterion, TopicPack } from "./pack.js";
+import { criterionHash, type PackCriterion, type TopicPack } from "./pack.js";
 
 /**
  * Evidence importers. Each format is versioned. A criterion gets a `passed`
@@ -202,7 +202,8 @@ export function importEvidence(store: LoomStore, projectId: string, pack: TopicP
   if (!options.dryRun) {
     store.transaction(() => {
       for (const item of plan.items) {
-        const id = criterionId(projectId, pack.id, resolveCriterion(projectId, pack, item.criterion).id);
+        const criterion = resolveCriterion(projectId, pack, item.criterion);
+        const id = criterionId(projectId, pack.id, criterion.id);
         if (store.acceptance.hasImported(projectId, id, importRef)) {
           recorded.push({ ...item, skipped: "already imported" });
           continue;
@@ -216,6 +217,7 @@ export function importEvidence(store: LoomStore, projectId: string, pack: TopicP
           recordedBy: parsed.actor ?? options.actor,
           importer: options.format,
           importRef,
+          criterionHash: criterionHash(criterion),
         });
         recorded.push({ ...item, evidenceId: evidence.id });
       }

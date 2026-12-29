@@ -18,8 +18,9 @@ import {
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { IMPORT_FORMATS, importEvidence, loadPackFile, type ImportFormat } from "@ai-plugin-toolkit/acceptance";
-import { LoomError, resolveProjectPath } from "@ai-plugin-toolkit/core";
+import { LoomError } from "@ai-plugin-toolkit/core";
 import { withProject } from "../context.js";
+import { resolveContainedPath } from "../config-file.js";
 import { UsageError, type CommandResult } from "../io.js";
 
 interface Base {
@@ -80,7 +81,7 @@ export async function assessCommand(options: Base & { packFile?: string | undefi
     let pack;
     let source = "builtin";
     if (options.packFile !== undefined) {
-      const file = resolveProjectPath(ctx.loaded.rootDir, path.relative(ctx.loaded.rootDir, path.resolve(options.cwd ?? ctx.loaded.rootDir, options.packFile)), "--pack-file");
+      const file = resolveContainedPath(ctx.loaded.rootDir, path.relative(ctx.loaded.rootDir, path.resolve(options.cwd ?? ctx.loaded.rootDir, options.packFile)), "--pack-file");
       pack = await loadPackFile(file);
       source = path.relative(ctx.loaded.rootDir, file).split(path.sep).join("/");
     } else {

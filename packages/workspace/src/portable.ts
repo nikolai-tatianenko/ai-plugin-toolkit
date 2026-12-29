@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ReviewTargetSchema, parseWith, LoomError } from "@ai-plugin-toolkit/core";
 import type { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
-import { parsePack } from "@ai-plugin-toolkit/acceptance";
+import { BUILTIN_PACKS, parsePack } from "@ai-plugin-toolkit/acceptance";
 import { MemoryEntrySchema } from "./memory.js";
 
 export const WORKSPACE_NAMESPACES = ["checklist.template", "checklist.instance", "memory.shared", "review.target"] as const;
@@ -22,7 +22,11 @@ export function parseWorkspace(raw: unknown) {
       const instance = parseWith(z.strictObject({ template: z.string(), pack: z.unknown(), archived: z.boolean() }), d.value, "checklist instance");
       if (parsePack(instance.pack).id !== d.key) throw new LoomError("VALIDATION_FAILED", "Instance ID mismatch.");
     }
-    if (d.namespace === "memory.shared") parseWith(MemoryEntrySchema, d.value, "shared memory");
+    if (d.namespace === "memory.shared") {
+      // Imported notes are suggestions: a person confirms them in this project.
+      const entry = parseWith(MemoryEntrySchema, d.value, "shared memory");
+      d.value = { ...entry, status: entry.status === "confirmed" ? "proposed" : entry.status };
+    }
     if (d.namespace === "review.target") {
       // Imported files may describe external writes but cannot enable them.
       d.value = { ...parseWith(ReviewTargetSchema, d.value, "review target"), allowWrites: false };
@@ -34,6 +38,12 @@ export function importWorkspace(store: LoomStore, project: string, raw: unknown,
   const docs = parseWorkspace(raw);
   return store.transaction(() => {
     for (const doc of docs) {
+      if (doc.namespace === "checklist.instance") {
+        // Same guard as instantiateChecklist: an import must never replace a built-in or active pack.
+        if ((BUILTIN_PACKS as readonly string[]).includes(doc.key) || store.acceptance.activePacks(project).some(p => p.packId === doc.key)) {
+          throw new LoomError("CONFLICT", `Checklist instance "${doc.key}" would replace a built-in or already active pack; rename it before importing.`);
+        }
+      }
       store.documents.put(project, doc.namespace, doc.key, doc.value, actor, 0);
       if (doc.namespace === "checklist.instance") {
         const value = doc.value as { pack: { version: string }; archived: boolean };

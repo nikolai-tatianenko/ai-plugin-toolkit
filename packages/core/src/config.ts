@@ -15,6 +15,21 @@ const ProviderNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "Provider 
 const EnvVarNameSchema = z.string().regex(/^[A-Z_][A-Z0-9_]*$/, "Must be an environment variable name");
 
 /**
+ * External task-tool executable: a bare name looked up on PATH (e.g. `bd`) or an absolute
+ * path. Relative paths are refused so a committed config cannot run a script shipped in
+ * the repository (`./evil.sh`) from read-only commands such as `loom tasks preview`.
+ */
+export const ExecutableSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      !value.includes("\0") &&
+      ((/^[A-Za-z0-9._+-]+$/.test(value) && !value.startsWith(".")) || (path.posix.isAbsolute(value) || path.win32.isAbsolute(value))),
+    "Must be an executable name found on PATH or an absolute path (relative paths are not allowed)",
+  );
+
+/**
  * Providers reference credentials by environment variable name only. The schema is
  * strict, so a literal `apiKey` (or any unknown key) in the config file is rejected.
  */
@@ -57,14 +72,14 @@ export const TaskSyncConfigSchema = z.strictObject({
       /** Beads database directory (BEADS_DIR), relative to the project directory. */
       dir: z.string().min(1).default(".beads"),
       /** Executable name or absolute path. Never run through a shell. */
-      command: z.string().min(1).default("bd"),
+      command: ExecutableSchema.default("bd"),
     })
     .default({ dir: ".beads", command: "bd" }),
   taskmaster: z
     .strictObject({
       /** Directory containing `.taskmaster/`, relative to the project directory. */
       dir: z.string().min(1).default("."),
-      command: z.string().min(1).default("task-master"),
+      command: ExecutableSchema.default("task-master"),
       tag: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).default("master"),
     })
     .default({ dir: ".", command: "task-master", tag: "master" }),

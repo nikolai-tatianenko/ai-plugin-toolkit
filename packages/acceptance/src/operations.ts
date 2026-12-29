@@ -99,6 +99,7 @@ export function addEvidence(store: LoomStore, projectId: string, pack: TopicPack
       environment: input.description === undefined ? { kind: input.environment } : { kind: input.environment, description: input.description },
       artifactRef: input.artifactRef,
       recordedBy: input.actor,
+      criterionHash: criterionHash(criterion),
     });
     store.audit(projectId, "acceptance.evidence", input.actor, [evidence.id, evidence.criterionId]);
     return evidence;

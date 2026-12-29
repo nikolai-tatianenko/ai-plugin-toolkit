@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { answerQuestion, evaluatePack, selectQuestions, type TopicPack } from "@ai-plugin-toolkit/acceptance";
 import { ARTIFACT_TYPES, generateArtifacts, type ArtifactKind } from "@ai-plugin-toolkit/artifacts";
-import { LoomError, VERSION, isLoomError, redactSecrets, type LoomConfig, type TaskAdapter } from "@ai-plugin-toolkit/core";
+import { LoomError, VERSION, isLoomError, redactSecrets, redactString, type LoomConfig, type TaskAdapter } from "@ai-plugin-toolkit/core";
 import { describeRecord } from "@ai-plugin-toolkit/memory";
 import { assembleContext, escapeEvidence, search } from "@ai-plugin-toolkit/retrieval";
 import type { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
@@ -37,11 +37,12 @@ type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: bo
 
 const ok = (data: unknown, text?: string): ToolResult => {
   const safe = redactSecrets(data) as Record<string, unknown>;
-  return { content: [{ type: "text", text: text ?? JSON.stringify(safe, null, 2) }], structuredContent: { result: safe } };
+  // Free text (e.g. assembled context) carries raw evidence too: redact it like the data.
+  return { content: [{ type: "text", text: text === undefined ? JSON.stringify(safe, null, 2) : redactString(text) }], structuredContent: { result: safe } };
 };
 const fail = (error: unknown): ToolResult => ({
   isError: true,
-  content: [{ type: "text", text: isLoomError(error) ? `${error.code}: ${error.message}` : `INTERNAL: ${(error as Error).message}` }],
+  content: [{ type: "text", text: redactString(isLoomError(error) ? `${error.code}: ${error.message}` : `INTERNAL: ${(error as Error).message}`) }],
 });
 async function guard(fn: () => Promise<ToolResult> | ToolResult): Promise<ToolResult> {
   try {

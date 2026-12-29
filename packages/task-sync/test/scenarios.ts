@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { activatePack, answerQuestion, evaluatePack, loadBuiltinPack, parsePack, type TopicPack } from "@ai-plugin-toolkit/acceptance";
 import { LoomError, requireTaskCapability, type ExternalTask, type TaskAdapter } from "@ai-plugin-toolkit/core";
 import { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
-import { applySync, previewSync } from "../src/index.js";
+import { applySync, previewSync, pullRemote, remoteConflicts } from "../src/index.js";
 
 /**
  * Sync scenarios shared by every task adapter. Run against the in-memory reference
@@ -16,6 +16,8 @@ export interface AdapterHarness {
   adapter: TaskAdapter;
   /** Simulate a person editing the remote task outside Loom. */
   editRemote(externalId: string, title: string): Promise<void>;
+  /** Simulate a person changing only the remote status (optional). */
+  setStatus?(externalId: string, status: "open" | "in-progress" | "closed"): Promise<void>;
   /** Number of remote write operations so far (create/update/link), if observable. */
   writes(): number;
   cleanup(): Promise<void>;
@@ -118,6 +120,21 @@ export function syncScenarios(makeHarness: (workDir: string) => Promise<AdapterH
       expect(result.failures.length).toBe(remote.length - 1);
       expect(result.failures.every((f) => f.code === "UNSUPPORTED_CAPABILITY")).toBe(true);
     }
+  });
+
+  it("a remote status change alone is neither a remote edit nor a conflict", async () => {
+    if (h.setStatus === undefined) return;
+    await sync();
+    const target = store.tasks.mappings(P, h.adapter.manifest.name)[0]!;
+    await h.setStatus(target.externalId, "closed");
+    const pulled = await pullRemote(store, P, h.adapter, "tester");
+    expect(pulled.edited).toEqual([]);
+    expect(pulled.statusChanged.map((c) => c.to)).toEqual(["closed"]);
+    expect(remoteConflicts(store, P)).toEqual([]);
+    await h.setStatus(target.externalId, "in-progress");
+    pack = parsePack({ ...pack, version: "0.1.2", criteria: pack.criteria.map((c) => ({ ...c, task: { ...c.task, title: `${c.task.title} (v3)` } })) });
+    const preview = await previewSync(store, P, h.adapter, evaluations());
+    expect(preview.changes.find((c) => c.externalId === target.externalId)!.kind).toBe("update");
   });
 
   it("a crash after some external creates is reconciled without duplicates", async () => {

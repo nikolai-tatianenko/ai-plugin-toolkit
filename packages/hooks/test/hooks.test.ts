@@ -76,3 +76,9 @@ it("dry-runs installation without creating configuration directories", async () 
   expect(preview.settings.hooks.Stop).toHaveLength(1);
   expect(await readdir(dir)).toEqual(before);
 });
+
+it("reports malformed existing hook settings as CONFIG_INVALID, not an internal error", async () => {
+  await mkdir(path.join(dir, ".claude"));
+  await writeFile(path.join(dir, ".claude/settings.json"), "{bad");
+  await expect(installHooks({ client: "claude", root: dir, cli: "/tmp/loom.js" })).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+});

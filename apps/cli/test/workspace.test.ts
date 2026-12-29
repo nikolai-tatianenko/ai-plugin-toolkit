@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, readFile, writeFile, mkdir, chmod } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile, mkdir, chmod, symlink, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,4 +88,78 @@ it("proxies app-server protocol and automatically checkpoints measured Codex usa
   expect(lines[0]).toEqual({ id: 1, result: { echo: "initialize" } });
   expect(lines[1]).toEqual(usage);
   expect(JSON.stringify(native({ session_id: "proxy-session", hook_event_name: "PostToolUse" }, "codex"))).toContain("70.0%");
+});
+
+async function setConfig(root: string, patch: (config: any) => void) {
+  const file = path.join(root, "loom.config.json");
+  const config = JSON.parse(await readFile(file, "utf8")); patch(config);
+  await writeFile(file, JSON.stringify(config));
+}
+async function loomWithEnv(args: string[], env: Record<string, string | undefined>) {
+  let stdout = "";
+  const code = await run([...args, "--json"], { cwd: dir, env: { LOOM_ACTOR: "nick", ...env }, stdout: s => stdout += s, stderr: () => {} });
+  return { code, error: JSON.parse(stdout).error };
+}
+
+it("refuses a shared-config private user store inside the project, but allows one outside and the env override", async () => {
+  await loom(["init", "--project-id", "demo"]);
+  await jsonFile("profile.json", { id: "nick", name: "Nick", goals: ["x"] });
+  for (const userStoreDir of ["team-notes", ".", ".loom/../team-notes"]) {
+    await setConfig(dir, c => { c.memory = { userStoreDir }; });
+    const refused = await loomWithEnv(["profile", "set", "--file", "profile.json"], {});
+    expect(refused.code).toBe(1);
+    expect(refused.error.code).toBe("CONFIG_INVALID");
+  }
+  await expect(readFile(path.join(dir, "team-notes", "loom.db"))).rejects.toMatchObject({ code: "ENOENT" });
+  const outside = await mkdtemp(path.join(tmpdir(), "loom-user-store-"));
+  try {
+    await setConfig(dir, c => { c.memory = { userStoreDir: outside }; });
+    expect((await loomWithEnv(["profile", "set", "--file", "profile.json"], {})).code).toBe(0);
+    await setConfig(dir, c => { c.memory = { userStoreDir: "team-notes" }; });
+    expect((await loom(["profile", "set", "--file", "profile.json"])).code).toBe(0);
+  } finally { await rm(outside, { recursive: true, force: true }); }
+});
+
+it("refuses artifact and storage directories that escape the project through a symlink", async () => {
+  await loom(["init", "--project-id", "demo"]);
+  const outside = await mkdtemp(path.join(tmpdir(), "loom-outside-"));
+  try {
+    await symlink(outside, path.join(dir, "loom-docs"));
+    const generated = await loom(["generate"]);
+    expect(generated.code).toBe(1);
+    expect(generated.error.code).toBe("INVALID_PATH");
+    await symlink(path.join(outside, "missing"), path.join(dir, "dangling"));
+    await setConfig(dir, c => { c.artifacts = { dir: "dangling/docs" }; });
+    expect((await loom(["generate"])).error.code).toBe("INVALID_PATH");
+    await setConfig(dir, c => { c.artifacts = { dir: "loom-docs" }; c.storage = { dir: "loom-docs/store" }; });
+    expect((await loom(["search", "anything"])).error.code).toBe("INVALID_PATH");
+    expect(await readdir(outside)).toEqual([]);
+  } finally { await rm(outside, { recursive: true, force: true }); }
+});
+
+it("reports unreadable or malformed JSON input files as user errors, not internal ones", async () => {
+  await loom(["init", "--project-id", "demo"]);
+  await writeFile(path.join(dir, "bad.json"), "{bad");
+  const bad = await loom(["import", "bad.json"]);
+  expect([bad.code, bad.error.code]).toEqual([1, "VALIDATION_FAILED"]);
+  const missing = await loom(["import", "missing.json"]);
+  expect([missing.code, missing.error.code]).toEqual([1, "NOT_FOUND"]);
+  const note = await loom(["notes", "put", "--layer", "shared", "--file", "bad.json"]);
+  expect([note.code, note.error.code]).toEqual([1, "VALIDATION_FAILED"]);
+  const noteMissing = await loom(["notes", "put", "--layer", "shared", "--file", "missing.json"]);
+  expect([noteMissing.code, noteMissing.error.code]).toEqual([1, "NOT_FOUND"]);
+  await mkdir(path.join(dir, ".claude"));
+  await writeFile(path.join(dir, ".claude/settings.json"), "{bad");
+  const hooks = await loom(["hooks", "install", "--client", "claude"]);
+  expect([hooks.code, hooks.error.code]).toEqual([1, "CONFIG_INVALID"]);
+});
+
+it("redacts secrets from native hook context written to stdout", async () => {
+  const secret = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX"; // secret-scan: synthetic
+  await loom(["init", "--project-id", "demo"]);
+  await jsonFile("profile.json", { id: "nick", name: "Nick", goals: [`Rotate ${secret} weekly`] });
+  expect((await loom(["profile", "set", "--file", "profile.json"])).code).toBe(0);
+  const started = native({ session_id: "s", hook_event_name: "SessionStart" });
+  expect(started.hookSpecificOutput.additionalContext).toContain("Rotate");
+  expect(JSON.stringify(started)).not.toContain(secret);
 });

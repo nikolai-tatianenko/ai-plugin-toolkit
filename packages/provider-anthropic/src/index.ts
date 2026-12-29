@@ -130,28 +130,25 @@ export function createAnthropicProvider(options: AnthropicProviderOptions): Prov
         throw classifyAnthropicError(error);
       }
 
+      const usage = {
+        inputTokens: response.usage.input_tokens,
+        outputTokens: response.usage.output_tokens,
+        ...(response.usage.cache_read_input_tokens ? { cacheReadInputTokens: response.usage.cache_read_input_tokens } : {}),
+        ...(response.usage.cache_creation_input_tokens ? { cacheWriteInputTokens: response.usage.cache_creation_input_tokens } : {}),
+        costUsd: estimateCostUsd(model, response.usage),
+      };
+      // Billed failures carry their usage so the router can count them against the budget.
       if (response.stop_reason === "refusal") {
-        throw new ProviderError("refusal", "Anthropic: the model declined the request (stop_reason: refusal).");
+        throw new ProviderError("refusal", "Anthropic: the model declined the request (stop_reason: refusal).", { details: { usage } });
       }
       if (response.stop_reason === "max_tokens") {
-        throw new ProviderError("truncated", "Anthropic: output hit max_tokens before finishing.");
+        throw new ProviderError("truncated", "Anthropic: output hit max_tokens before finishing.", { details: { usage } });
       }
       const text = response.content
         .filter((block): block is Anthropic.TextBlock => block.type === "text")
         .map((block) => block.text)
         .join("");
-      return {
-        text,
-        model: response.model,
-        stopReason: response.stop_reason ?? "unknown",
-        usage: {
-          inputTokens: response.usage.input_tokens,
-          outputTokens: response.usage.output_tokens,
-          ...(response.usage.cache_read_input_tokens ? { cacheReadInputTokens: response.usage.cache_read_input_tokens } : {}),
-          ...(response.usage.cache_creation_input_tokens ? { cacheWriteInputTokens: response.usage.cache_creation_input_tokens } : {}),
-          costUsd: estimateCostUsd(model, response.usage),
-        },
-      };
+      return { text, model: response.model, stopReason: response.stop_reason ?? "unknown", usage };
     },
   });
 }

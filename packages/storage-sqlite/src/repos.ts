@@ -124,6 +124,8 @@ export interface StoredEvidence {
   /** Importer that produced it (e.g. "junit-xml/1"), or undefined for `loom evidence add`. */
   importer?: string | undefined;
   importRef?: string | undefined;
+  /** Hash of the criterion definition the evidence was collected against (undefined for evidence recorded before schema v5). */
+  criterionHash?: string | undefined;
   result: "passed" | "failed" | "inconclusive";
   revision: string;
   environment: { kind: string; description?: string };
@@ -169,6 +171,7 @@ function rowToEvidence(r: Row): StoredEvidence {
     collectedAt: String(r.collected_at),
     importer: str(r.importer),
     importRef: str(r.import_ref),
+    criterionHash: str(r.criterion_hash),
   };
 }
 
@@ -235,8 +238,8 @@ export class AcceptanceRepo {
   addEvidence(projectId: string, input: Omit<StoredEvidence, "id" | "collectedAt"> & { collectedAt?: string }): StoredEvidence {
     const id = newId("evidence");
     this.db.run(
-      `INSERT INTO evidence (id, project_id, criterion_id, result, revision, env_kind, env_description, artifact_ref, recorded_by, collected_at, importer, import_ref)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO evidence (id, project_id, criterion_id, result, revision, env_kind, env_description, artifact_ref, recorded_by, collected_at, importer, import_ref, criterion_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       projectId,
       input.criterionId,
@@ -249,6 +252,7 @@ export class AcceptanceRepo {
       input.collectedAt ?? now(),
       input.importer ?? null,
       input.importRef ?? null,
+      input.criterionHash ?? null,
     );
     return rowToEvidence(this.db.get("SELECT * FROM evidence WHERE id = ?", id)!);
   }
@@ -542,6 +546,25 @@ export class TaskRepo {
         `lock.${name}`,
         json({ owner, at: Date.now() }),
         now(),
+      );
+      return true;
+    });
+  }
+
+  /**
+   * Extend a lock this owner still holds. Returns false if the lock was released, or
+   * expired and was taken by another owner: the caller has lost it and must stop writing.
+   */
+  renewLock(projectId: string, name: string, owner: string): boolean {
+    return this.db.transaction(() => {
+      const row = this.db.get("SELECT value FROM project_state WHERE project_id = ? AND key = ?", projectId, `lock.${name}`);
+      if (row === undefined || (JSON.parse(String(row.value)) as { owner: string }).owner !== owner) return false;
+      this.db.run(
+        "UPDATE project_state SET value = ?, updated_at = ? WHERE project_id = ? AND key = ?",
+        json({ owner, at: Date.now() }),
+        now(),
+        projectId,
+        `lock.${name}`,
       );
       return true;
     });

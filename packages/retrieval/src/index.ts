@@ -55,7 +55,11 @@ const ACTIVE = new Set(["confirmed", "proposed", "candidate", "source"]);
 
 export function search(store: LoomStore, projectId: string, query: string, options: SearchOptions = {}): SearchHit[] {
   const limit = options.limit ?? 20;
-  const hits = store.memory.search(projectId, buildMatchQuery(query), Math.max(limit * 4, 40));
+  // Kind and status filters run in SQL before the LIMIT, so non-matching rows cannot crowd out matching ones.
+  const hits = store.memory.search(projectId, buildMatchQuery(query), Math.max(limit * 4, 40), {
+    ...(options.kinds === undefined ? {} : { kinds: options.kinds }),
+    ...(options.includeHistory ? {} : { statuses: [...ACTIVE] }),
+  });
   const results: SearchHit[] = [];
   for (const hit of hits) {
     if (options.kinds !== undefined && !options.kinds.includes(hit.kind)) continue;
@@ -105,7 +109,14 @@ export interface AssembledContext {
 
 /** Neutralize anything that could close or open an evidence block from inside the evidence. */
 export function escapeEvidence(text: string): string {
-  return text.replace(/<(\/?)(untrusted-evidence)/gi, "&lt;$1$2");
+  return text.replace(/<(\s*\/?\s*)(untrusted-evidence)/gi, "&lt;$1$2");
+}
+
+/** Encode a value for a double-quoted attribute, so it cannot end the attribute or the tag. */
+export function escapeAttribute(value: string): string {
+  const named: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  // Line breaks and other control characters are encoded too, so a value cannot fake new lines.
+  return value.replace(/[&<>"'\u0000-\u001f\u007f]/g, (c) => named[c] ?? `&#${c.charCodeAt(0)};`);
 }
 
 /**
@@ -132,15 +143,15 @@ export async function assembleContext(
   const included: string[] = [];
   const omitted: string[] = [];
   for (const hit of hits) {
-    const label = hit.kind === "decision" ? `${hit.status} decision${hit.topic ? ` (${hit.topic})` : ""}` : `${hit.status} fact`;
-    const refs = hit.spans.map((s) => `${s.sourceId}:${s.start}-${s.end}`).join(", ");
+    const label = hit.kind === "decision" ? `${hit.status} decision${hit.topic ? ` (${escapeEvidence(hit.topic)})` : ""}` : `${hit.status} fact`;
+    const refs = escapeEvidence(hit.spans.map((s) => `${s.sourceId}:${s.start}-${s.end}`).join(", "));
     // Statements are model output derived from evidence, so they are escaped as well.
     const statement = options.transformStatement ? options.transformStatement.apply(hit.text) : hit.text;
     let block = `\n[${hit.id}] ${label}: ${escapeEvidence(statement)}\n  sources: ${refs}\n`;
     const [first] = await resolveSpans(store, projectId, hit.spans.slice(0, 1));
     if (first !== undefined) {
       const excerpt = first.text.length > excerptChars ? `${first.text.slice(0, excerptChars)}…` : first.text;
-      block += `  <untrusted-evidence source-id="${first.sourceId}" speaker="${first.speaker}">${escapeEvidence(excerpt)}</untrusted-evidence>\n`;
+      block += `  <untrusted-evidence source-id="${escapeAttribute(first.sourceId)}" speaker="${escapeAttribute(first.speaker)}">${escapeEvidence(excerpt)}</untrusted-evidence>\n`;
     }
     if (text.length + block.length <= maxChars) {
       text += block;

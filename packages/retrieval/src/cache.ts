@@ -68,11 +68,14 @@ export async function cachedContext(
 
 export type EmbedFn = (texts: readonly string[]) => Promise<{ vectors: number[][]; model: string }>;
 
-function recordText(store: LoomStore, projectId: string): Array<{ id: string; text: string; active: boolean }> {
+function recordText(store: LoomStore, projectId: string): Array<{ id: string; kind: "fact" | "decision"; text: string; active: boolean }> {
   return [
-    ...store.memory.listFacts(projectId, { includeInactive: true }).map((f) => ({ id: f.id, text: f.statement, active: f.status === "candidate" || f.status === "confirmed" })),
+    ...store.memory
+      .listFacts(projectId, { includeInactive: true })
+      .map((f) => ({ id: f.id, kind: "fact" as const, text: f.statement, active: f.status === "candidate" || f.status === "confirmed" })),
     ...store.memory.listDecisions(projectId, { includeInactive: true }).map((d) => ({
       id: d.id,
+      kind: "decision" as const,
       text: [d.topic, d.choice, d.statement].filter(Boolean).join(" — "),
       active: d.status === "confirmed" || d.status === "proposed",
     })),
@@ -118,18 +121,22 @@ export async function hybridSearch(
   options: SearchOptions = {},
 ): Promise<Array<SearchHit & { semantic: number | null }>> {
   const limit = options.limit ?? 20;
+  const kinds = options.kinds ?? ["fact", "decision"];
   let lexical: SearchHit[] = [];
   try {
-    lexical = search(store, projectId, query, { ...options, limit: limit * 2, kinds: options.kinds ?? ["fact", "decision"] });
+    lexical = search(store, projectId, query, { ...options, limit: limit * 2, kinds });
   } catch {
     lexical = [];
   }
   await ensureEmbeddings(store, projectId, embedder.embed, embedder.model);
   const [queryVector] = (await embedder.embed([query])).vectors;
-  const active = new Map(recordText(store, projectId).map((r) => [r.id, r.active]));
+  const records = new Map(recordText(store, projectId).map((r) => [r.id, r]));
   const semantic = store.memory
     .embeddings(projectId, embedder.model)
-    .filter((e) => options.includeHistory || active.get(e.recordId) === true)
+    .filter((e) => {
+      const record = records.get(e.recordId);
+      return record !== undefined && kinds.includes(record.kind) && (options.includeHistory || record.active);
+    })
     .map((e) => ({ id: e.recordId, score: cosine(queryVector!, e.vector) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, limit * 2);

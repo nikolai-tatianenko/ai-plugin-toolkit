@@ -1,11 +1,10 @@
 import path from "node:path";
 import { evaluatePack } from "@ai-plugin-toolkit/acceptance";
 import { ARTIFACT_TYPES, generateArtifacts, type ArtifactKind } from "@ai-plugin-toolkit/artifacts";
-import { resolveProjectPath } from "@ai-plugin-toolkit/core";
 import { applySync, previewSync, pullRemote, remoteConflicts, resolveRemoteEdit, type Change } from "@ai-plugin-toolkit/task-sync";
 import { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
 import { LoomError } from "@ai-plugin-toolkit/core";
-import { loadConfigFile } from "../config-file.js";
+import { loadConfigFile, resolveContainedPath } from "../config-file.js";
 import { withProject } from "../context.js";
 import { UsageError, type CommandResult } from "../io.js";
 
@@ -20,7 +19,7 @@ export async function generateCommand(options: Base & { types: string[]; force: 
     if (!(ARTIFACT_TYPES as readonly string[]).includes(t)) throw new UsageError(`Unknown artifact type "${t}". Choose from: ${ARTIFACT_TYPES.join(", ")}.`);
   }
   return withProject(options.rootDir, options, async (ctx) => {
-    const outDir = resolveProjectPath(ctx.loaded.rootDir, ctx.loaded.config.artifacts.dir, "artifacts.dir");
+    const outDir = resolveContainedPath(ctx.loaded.rootDir, ctx.loaded.config.artifacts.dir, "artifacts.dir");
     const outcomes = await generateArtifacts({
       store: ctx.store,
       projectId: ctx.projectId,

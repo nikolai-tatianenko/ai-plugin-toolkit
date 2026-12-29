@@ -109,13 +109,9 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): Provi
             };
             const data = (await call(fetchImpl, `${baseUrl}/api/chat`, body, signal)) as ChatResponse;
             if (typeof data.message?.content !== "string") throw new ProviderError("invalid-output", "Ollama response has no message content");
-            if (data.done_reason === "length") throw new ProviderError("truncated", "Ollama output hit num_predict before finishing");
-            return {
-              text: data.message.content,
-              model: data.model ?? String(body.model),
-              stopReason: data.done_reason ?? "stop",
-              usage: { inputTokens: data.prompt_eval_count ?? 0, outputTokens: data.eval_count ?? 0, costUsd: 0 },
-            };
+            const usage = { inputTokens: data.prompt_eval_count ?? 0, outputTokens: data.eval_count ?? 0, costUsd: 0 };
+            if (data.done_reason === "length") throw new ProviderError("truncated", "Ollama output hit num_predict before finishing", { details: { usage } });
+            return { text: data.message.content, model: data.model ?? String(body.model), stopReason: data.done_reason ?? "stop", usage };
           },
         }),
     ...(options.embeddingModel === undefined

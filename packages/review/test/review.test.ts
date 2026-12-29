@@ -19,6 +19,8 @@ it.each(["github", "gitlab"] as const)("%s creates once, then updates the matchi
   expect(calls.filter(c => c.method === "POST")).toHaveLength(1);
   expect(calls.at(-1)!.method).toBe(provider === "github" ? "PATCH" : "PUT");
   expect(JSON.stringify(calls.at(-1)!.body)).toContain("Updated checklist");
+  // Updates carry only the body, so a human rename or ready-for-review state is kept.
+  expect(calls.at(-1)!.body).toEqual(provider === "github" ? { body: expect.stringContaining("Updated checklist") } : { description: expect.stringContaining("Updated checklist") });
   if (provider === "github") expect(calls[1]!.body).toMatchObject({ base: "develop", head: "feature/checklists", draft: true });
   else expect(calls[1]!.body).toMatchObject({ target_branch: "develop", source_branch: "feature/checklists", title: "Draft: Checklist delivery" });
 });

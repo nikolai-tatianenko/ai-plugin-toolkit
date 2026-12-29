@@ -77,6 +77,18 @@ export function evidenceBlock(source: Source, rendered: string): string {
   return `<evidence source-id="${source.id}" type="${source.type}" title="${title}">\n${safe}\n</evidence>`;
 }
 
+/**
+ * Decisions are ordered by when the evidence was produced, then by position in it. The
+ * position is encoded in six extra sub-millisecond digits (nanosecond precision), so it
+ * orders statements within one source but can never outweigh a later evidence time.
+ */
+export function evidenceOrderTimestamp(evidenceTime: string, position: number, textLength: number): string {
+  const slots = 1_000_000;
+  const slot = textLength < slots ? position : Math.min(slots - 1, Math.floor((position * slots) / textLength));
+  const iso = new Date(Date.parse(evidenceTime)).toISOString();
+  return `${iso.slice(0, -1)}${String(Math.max(0, slot)).padStart(6, "0")}Z`;
+}
+
 interface Accepted {
   record: { kind: "fact"; fact: Fact } | { kind: "decision"; decision: Decision & { statement: string } };
 }
@@ -95,13 +107,15 @@ export function validateCandidate(
   }
   const candidate: ExtractionCandidate = parsed.data;
   const spans: SourceSpan[] = [];
+  let ambiguousSpeaker = false;
   for (const evidence of candidate.evidence) {
     if (evidence.sourceId !== context.source.id) {
       return { ok: false, reason: `unknown source id "${evidence.sourceId}" (only ${context.source.id} was provided)` };
     }
     const span = resolveQuote(context.source, context.text, evidence.quote);
     if (span === undefined) return { ok: false, reason: `quote not found in ${context.source.id}: "${evidence.quote.slice(0, 80)}"` };
-    spans.push({ sourceId: context.source.id, ...span });
+    if (span.ambiguous) ambiguousSpeaker = true;
+    spans.push({ sourceId: context.source.id, start: span.start, end: span.end });
   }
   spans.sort((a, b) => a.start - b.start);
   const first = spans[0]!;
@@ -133,7 +147,8 @@ export function validateCandidate(
   // A proposal is never a decision. A "decision" counts as confirmed only when a human
   // participant (or a human-authored document) said it; assistant or tool text is a proposal.
   const speaker = speakerAt(context.source, context.text, first.start);
-  const humanStated = speaker === "user" || speaker === "document";
+  // A quote that different speakers said is never attributed to the human.
+  const humanStated = !ambiguousSpeaker && (speaker === "user" || speaker === "document");
   const confirmed = candidate.type === "decision" && humanStated;
   const evidenceTime = context.source.createdAt ?? context.source.ingestedAt;
   return {
@@ -152,8 +167,7 @@ export function validateCandidate(
           status: confirmed ? "confirmed" : "proposed",
           ...(confirmed ? { confirmedBy: `${speaker} (stated in ${context.source.id})` } : {}),
           spans,
-          // Decisions are ordered by when the evidence was produced, then by position in it.
-          createdAt: new Date(Date.parse(evidenceTime) + Math.min(first.start, 86_399_999)).toISOString(),
+          createdAt: evidenceOrderTimestamp(evidenceTime, first.start, context.text.length),
         },
       },
     },

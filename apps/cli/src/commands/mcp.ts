@@ -1,10 +1,9 @@
 import { loadBuiltinPack, loadPackFile } from "@ai-plugin-toolkit/acceptance";
 import { getChecklist } from "@ai-plugin-toolkit/workspace";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { resolveProjectPath } from "@ai-plugin-toolkit/core";
 import { createLoomMcpServer } from "@ai-plugin-toolkit/interface-mcp";
 import { LoomStore } from "@ai-plugin-toolkit/storage-sqlite";
-import { loadConfigFile } from "../config-file.js";
+import { loadConfigFile, resolveContainedPath } from "../config-file.js";
 import { withProject } from "../context.js";
 import type { CommandResult } from "../io.js";
 
@@ -30,8 +29,8 @@ export async function mcpCommand(options: { rootDir: string; env: Readonly<Recor
     readStore,
     openWriteStore: () => LoomStore.open({ storageDir: loaded.storageDir }),
     loadPacks: async () => Promise.all(readStore.acceptance.activePacks(config.project.id).map(p =>
-      p.source === "builtin" ? loadBuiltinPack(p.packId) : p.source === "workspace" ? getChecklist(readStore, config.project.id, p.packId).value.pack : loadPackFile(resolveProjectPath(loaded.rootDir, p.source, "pack file")))),
-    artifactsDir: resolveProjectPath(loaded.rootDir, config.artifacts.dir, "artifacts.dir"),
+      p.source === "builtin" ? loadBuiltinPack(p.packId) : p.source === "workspace" ? getChecklist(readStore, config.project.id, p.packId).value.pack : loadPackFile(resolveContainedPath(loaded.rootDir, p.source, "pack file")))),
+    artifactsDir: resolveContainedPath(loaded.rootDir, config.artifacts.dir, "artifacts.dir"),
     ...(adapterFactory === undefined ? {} : { taskAdapter: adapterFactory }),
     actor,
   });

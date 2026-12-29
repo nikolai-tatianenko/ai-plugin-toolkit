@@ -73,17 +73,48 @@ function plannedArtifacts(snapshot: ProjectSnapshot, types: readonly ArtifactKin
   return out;
 }
 
-/** Split a file into its generated region and everything after it. Undefined when the markers are missing or damaged. */
-export function splitManaged(text: string): { generated: string; tail: string } | undefined {
+const HEADER = /<!-- loom:artifact name=(\S+) type=(\S+) revision=(\d+) input=([0-9a-f]+) generator=(\S+)@(\S+) -->\n$/;
+
+export interface ManagedFile {
+  /** Text the user put above the generated header (e.g. front matter); kept on regeneration. */
+  prefix: string;
+  /** The loom header directly above the begin marker, when present. */
+  header?: { name: string; type: string; revision: number; input: string; generator: { name: string; version: string } };
+  generated: string;
+  tail: string;
+}
+
+/** Split a file into user prefix, header, generated region and everything after it. Undefined when the markers are missing or damaged. */
+export function splitManaged(text: string): ManagedFile | undefined {
   const begin = text.indexOf(BEGIN);
   const end = text.indexOf(END);
   if (begin === -1 || end === -1 || end < begin || text.indexOf(BEGIN, begin + 1) !== -1) return undefined;
-  return { generated: text.slice(begin + BEGIN.length + 1, end).replace(/\n$/, ""), tail: text.slice(end + END.length) };
+  const before = text.slice(0, begin);
+  const match = HEADER.exec(before);
+  const header =
+    match === null
+      ? undefined
+      : { name: match[1]!, type: match[2]!, revision: Number(match[3]), input: match[4]!, generator: { name: match[5]!, version: match[6]! } };
+  return {
+    prefix: match === null ? before : before.slice(0, match.index),
+    ...(header === undefined ? {} : { header }),
+    generated: text.slice(begin + BEGIN.length + 1, end).replace(/\n$/, ""),
+    tail: text.slice(end + END.length),
+  };
 }
 
-function compose(name: string, type: string, revision: number, inputHash: string, body: string, tail: string): string {
+const inputHashOf = (generator: { name: string; version: string }, type: string, body: string) => contentHash(JSON.stringify([generator, type, body]));
+
+/** True when the generated region still matches the input hash its own header records (no stored record needed). */
+function matchesHeader(managed: ManagedFile, type: string): boolean {
+  const header = managed.header;
+  if (header === undefined || header.type !== type) return false;
+  return inputHashOf(header.generator, type, managed.generated).startsWith(header.input);
+}
+
+function compose(name: string, type: string, revision: number, inputHash: string, body: string, tail: string, prefix = ""): string {
   const header = `<!-- loom:artifact name=${name} type=${type} revision=${revision} input=${inputHash.slice(0, 16)} generator=${GENERATOR.name}@${GENERATOR.version} -->`;
-  return `${header}\n${BEGIN}\n${body}\n${END}${tail}`;
+  return `${prefix}${header}\n${BEGIN}\n${body}\n${END}${tail}`;
 }
 
 async function readIfExists(file: string): Promise<string | undefined> {
@@ -114,7 +145,7 @@ export interface GenerateOptions {
   outDir: string;
   packs: readonly TopicPack[];
   types?: readonly ArtifactKind[];
-  /** Replace a manually edited generated region (text outside the markers is still kept). */
+  /** Replace a manually edited generated region (text outside the markers is still kept). Never replaces a file that has no loom markers. */
   force?: boolean;
   dryRun?: boolean;
   actor: string;
@@ -134,21 +165,37 @@ export async function generateArtifacts(options: GenerateOptions): Promise<Artif
     const file = path.resolve(options.outDir, name);
     if (path.relative(options.outDir, file).startsWith("..")) throw new LoomError("INVALID_PATH", `Artifact path escapes the output directory: ${name}`);
     const relative = path.relative(options.outDir, file).split(path.sep).join("/");
-    const inputHash = contentHash(JSON.stringify([GENERATOR, type, rendered.body]));
+    const inputHash = inputHashOf(GENERATOR, type, rendered.body);
     const bodyHash = contentHash(rendered.body);
     const previous = store.artifacts.latest(projectId, name);
     const existing = await readIfExists(file);
     const managed = existing === undefined ? undefined : splitManaged(existing);
 
     let tail = DEFAULT_TAIL;
+    const prefix = managed?.prefix ?? "";
     let status: ArtifactOutcome["status"];
     if (existing !== undefined && managed === undefined) {
-      if (!options.force) {
-        outcomes.push({ name, type, path: relative, status: "conflict", revision: previous?.revision, reason: "file exists without intact loom markers; not overwritten (use --force)" });
-        continue;
-      }
-      tail = `\n\n## Previous content\n\n${existing}`;
-      status = previous === undefined ? "created" : "updated";
+      // Never overwritten, even with --force: without markers there is no generated region to replace.
+      outcomes.push({
+        name,
+        type,
+        path: relative,
+        status: "conflict",
+        revision: previous?.revision,
+        reason: "file exists without intact loom markers; not overwritten (restore the markers, or move or delete the file)",
+      });
+      continue;
+    } else if (managed !== undefined && previous === undefined && !matchesHeader(managed, type) && !options.force) {
+      // No stored record (e.g. a fresh store): the header's input hash is the only witness of what was generated.
+      outcomes.push({
+        name,
+        type,
+        path: relative,
+        status: "conflict",
+        revision: undefined,
+        reason: "generated section does not match its loom header (edited by hand, or the header is missing); not overwritten (use --force)",
+      });
+      continue;
     } else if (managed !== undefined && previous !== undefined && contentHash(managed.generated) !== previous.contentHash) {
       if (!options.force) {
         outcomes.push({ name, type, path: relative, status: "conflict", revision: previous.revision, reason: "generated section was edited by hand; not overwritten (move edits below the end marker, or use --force)" });
@@ -172,7 +219,7 @@ export async function generateArtifacts(options: GenerateOptions): Promise<Artif
 
     const revision = status === "restored" ? previous!.revision : (previous?.revision ?? 0) + 1;
     if (!options.dryRun) {
-      await atomicWrite(file, compose(name, type, revision, inputHash, rendered.body, tail));
+      await atomicWrite(file, compose(name, type, revision, inputHash, rendered.body, tail, prefix));
       if (status !== "restored") {
         store.transaction(() => {
           store.artifacts.insert(projectId, {

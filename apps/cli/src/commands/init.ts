@@ -5,10 +5,10 @@ import {
   CONFIG_VERSION,
   LoomError,
   parseConfig,
-  resolveStorageDir,
   slugifyProjectId,
 } from "@ai-plugin-toolkit/core";
 import { UsageError, type CommandResult } from "../io.js";
+import { resolveContainedPath } from "../config-file.js";
 
 export interface InitOptions {
   rootDir: string;
@@ -109,7 +109,7 @@ export async function initCommand(options: InitOptions): Promise<CommandResult> 
     ...providerSection(options.provider, options.fixture, options.model, options.embeddings),
     ...(options.tasks === undefined ? {} : { tasks: { adapter: options.tasks, allowWrites: options.allowTaskWrites === true } }),
   });
-  const storageDir = resolveStorageDir(rootDir, config);
+  const storageDir = resolveContainedPath(rootDir, config.storage.dir, "storage.dir");
 
   if (await exists(configPath)) {
     throw new LoomError("ALREADY_EXISTS", `${configPath} already exists; refusing to overwrite it.`, {

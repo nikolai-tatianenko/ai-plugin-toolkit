@@ -8,6 +8,7 @@ import { installHooks, hookManifest } from "@ai-plugin-toolkit/hooks";
 import { httpReviewAdapter, publishReview, reviewPreview, saveReviewTarget } from "@ai-plugin-toolkit/review";
 import { withProject, type ProjectContext } from "../context.js";
 import { UsageError, type CommandResult } from "../io.js";
+import { isInsideRealRoot } from "../config-file.js";
 
 type Values = Readonly<Record<string, string | boolean | undefined>>;
 const result = (value: unknown): CommandResult => ({ data: { value }, lines: [JSON.stringify(value, null, 2)] });
@@ -21,12 +22,26 @@ function revision(values: Values, required = false) {
   return n;
 }
 async function jsonFile(values: Values, cwd: string) {
-  const data = await readFile(path.resolve(cwd, option(values, "file")), "utf8");
+  const file = path.resolve(cwd, option(values, "file"));
+  const data = await readFile(file, "utf8").catch((cause: NodeJS.ErrnoException) => {
+    if (cause.code === "ENOENT" || cause.code === "EISDIR") throw new LoomError("NOT_FOUND", `Cannot read ${file}: ${cause.code}.`, { cause });
+    throw cause;
+  });
   if (Buffer.byteLength(data) > 1024 * 1024) throw new UsageError("JSON input exceeds 1 MiB.");
-  return JSON.parse(data) as unknown;
+  try {
+    return JSON.parse(data) as unknown;
+  } catch (cause) {
+    throw new LoomError("VALIDATION_FAILED", `${file} is not valid JSON: ${(cause as Error).message}`, { cause });
+  }
 }
 export async function withUserStore<T>(ctx: ProjectContext, fn: (store: LoomStore) => Promise<T> | T): Promise<T> {
-  const dir = path.resolve(ctx.loaded.rootDir, ctx.env.LOOM_USER_HOME ?? ctx.loaded.config.memory?.userStoreDir ?? path.join(homedir(), ".context-loom", "private"));
+  const configured = ctx.loaded.config.memory?.userStoreDir;
+  const dir = path.resolve(ctx.loaded.rootDir, ctx.env.LOOM_USER_HOME ?? configured ?? path.join(homedir(), ".context-loom", "private"));
+  // memory.userStoreDir comes from the shared (committed) project config. A private store
+  // inside the project could be committed, chmod the repository, or be planted by the repo.
+  if (ctx.env.LOOM_USER_HOME === undefined && configured !== undefined && isInsideRealRoot(ctx.loaded.rootDir, dir, "memory.userStoreDir")) {
+    throw new LoomError("CONFIG_INVALID", `memory.userStoreDir must be outside the project directory (got ${configured}). Use an absolute path such as ~/.context-loom/private, or set LOOM_USER_HOME.`);
+  }
   if (dir === ctx.loaded.storageDir) throw new LoomError("CONFIG_INVALID", "Private user storage must be separate from project storage.");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);

@@ -117,6 +117,12 @@ describe("Claude Code provider (recorded CLI contract)", () => {
     expect(await category(createClaudeCodeProvider({ exec }).complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() }))).toBe(expected);
   });
 
+  it("attaches reported usage to a truncated failure (cost unknown)", async () => {
+    const { exec } = fake(() => ({ code: 0, stdout: success({ stop_reason: "max_tokens", usage: { input_tokens: 7, output_tokens: 9 } }) }));
+    const error = await createClaudeCodeProvider({ exec }).complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() }).catch((e: unknown) => e);
+    expect((error as ProviderError).details?.usage).toEqual({ inputTokens: 7, outputTokens: 9, costUsd: null });
+  });
+
   it("treats a non-zero exit with a JSON result as a failure", async () => {
     const { exec } = fake(() => ({ code: 1, stdout: success() }));
     expect(await category(createClaudeCodeProvider({ exec }).complete!({ model: "", messages: [{ role: "user", content: "x" }] }, { signal: signal() }))).toBe("unknown:permanent");

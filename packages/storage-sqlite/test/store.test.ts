@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -63,6 +65,42 @@ describe("migrations", () => {
     raw.prepare("INSERT INTO schema_migrations VALUES (99, 'future', '2030-01-01T00:00:00Z')").run();
     raw.close();
     await expect(open()).rejects.toThrow(/newer than this build supports/);
+  });
+});
+
+describe("concurrent opens", () => {
+  const dist = new URL("../dist/index.js", import.meta.url);
+  // Runs real processes against the built package (`pnpm build` precedes `pnpm test`).
+  it.skipIf(!existsSync(dist))("several processes opening a fresh database all succeed and migrate once", async () => {
+    const script = `const { LoomStore } = await import(${JSON.stringify(dist.href)});
+      try { const s = await LoomStore.open({ storageDir: process.argv[1] }); s.close(); console.log("ok"); }
+      catch (e) { console.log("ERR " + e.message); }`;
+    const runOne = () =>
+      new Promise<string>((resolve) => {
+        const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] });
+        let out = "";
+        child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+        child.on("close", () => resolve(out.trim()));
+      });
+    const results = await Promise.all(Array.from({ length: 8 }, runOne));
+    expect(results).toEqual(Array.from({ length: 8 }, () => "ok"));
+    using store = await open();
+    expect(store.schemaVersion()).toBe(MIGRATIONS.length);
+  });
+});
+
+describe("memory revision", () => {
+  it("ingesting new sources and deleting a source bump the revision; re-ingesting does not", async () => {
+    using store = await open();
+    store.ensureProject("alpha", "A");
+    const r0 = store.memory.revision("alpha");
+    const [o] = await store.ingest("alpha", [doc("first note")], actor);
+    const r1 = store.memory.revision("alpha");
+    expect(r1).not.toBe(r0);
+    await store.ingest("alpha", [doc("first note")], actor);
+    expect(store.memory.revision("alpha")).toBe(r1);
+    await store.deleteSource("alpha", o!.source.id);
+    expect(store.memory.revision("alpha")).not.toBe(r1);
   });
 });
 
@@ -200,5 +238,20 @@ describe("migration recovery", () => {
   it("does not back up a fresh database", async () => {
     using store = await open();
     expect(await store.listBackups()).toEqual([]);
+  });
+});
+
+describe("sync locks", () => {
+  it("renews only while the same owner still holds the lock", async () => {
+    using store = await open();
+    store.ensureProject("a", "A");
+    expect(store.tasks.acquireLock("a", "sync.x", "one", 60_000)).toBe(true);
+    expect(store.tasks.renewLock("a", "sync.x", "one")).toBe(true);
+    expect(store.tasks.renewLock("a", "sync.x", "two")).toBe(false);
+    // Once the lock is stale another owner may take it; the first owner then cannot renew.
+    expect(store.tasks.acquireLock("a", "sync.x", "two", 0)).toBe(true);
+    expect(store.tasks.renewLock("a", "sync.x", "one")).toBe(false);
+    store.tasks.releaseLock("a", "sync.x", "two");
+    expect(store.tasks.renewLock("a", "sync.x", "two")).toBe(false);
   });
 });

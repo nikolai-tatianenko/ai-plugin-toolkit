@@ -152,31 +152,28 @@ export function createClaudeCodeProvider(options: ClaudeCodeProviderOptions = {}
         const category = message ? categoryFor(undefined, message) : "invalid-output";
         throw new ProviderError(category, `Claude Code exited ${out.code ?? "on a signal"} without a JSON result (${category})`, { cause });
       }
+      const raw = data.usage ?? {};
+      const usage = {
+        inputTokens: raw.input_tokens ?? 0,
+        outputTokens: raw.output_tokens ?? 0,
+        ...(raw.cache_read_input_tokens ? { cacheReadInputTokens: raw.cache_read_input_tokens } : {}),
+        ...(raw.cache_creation_input_tokens ? { cacheWriteInputTokens: raw.cache_creation_input_tokens } : {}),
+        costUsd: null,
+      };
       const failure = failureOf(data, out.code);
       if (failure !== undefined) {
         // Never quote the result or stderr: error messages are stored in traces, which `forget` does not scrub.
         const status = data.api_error_status;
         const hint = failure === "auth" ? "; run `claude` once to log in" : "";
+        // Usage (when reported) rides along so the router counts billed failures.
         throw new ProviderError(failure, `Claude Code request failed (${failure}${typeof status === "number" ? `, status ${status}` : ""})${hint}`, {
-          ...(typeof status === "number" ? { details: { status } } : {}),
+          details: { ...(typeof status === "number" ? { status } : {}), ...(data.usage === undefined ? {} : { usage }) },
         });
       }
 
       const text = data.structured_output !== undefined ? JSON.stringify(data.structured_output) : data.result;
       if (typeof text !== "string") throw new ProviderError("invalid-output", "Claude Code result has no text");
-      const usage = data.usage ?? {};
-      return {
-        text,
-        model: Object.keys(data.modelUsage ?? {})[0] ?? model ?? "claude-code",
-        stopReason: data.stop_reason ?? "unknown",
-        usage: {
-          inputTokens: usage.input_tokens ?? 0,
-          outputTokens: usage.output_tokens ?? 0,
-          ...(usage.cache_read_input_tokens ? { cacheReadInputTokens: usage.cache_read_input_tokens } : {}),
-          ...(usage.cache_creation_input_tokens ? { cacheWriteInputTokens: usage.cache_creation_input_tokens } : {}),
-          costUsd: null,
-        },
-      };
+      return { text, model: Object.keys(data.modelUsage ?? {})[0] ?? model ?? "claude-code", stopReason: data.stop_reason ?? "unknown", usage };
     },
   });
 }
